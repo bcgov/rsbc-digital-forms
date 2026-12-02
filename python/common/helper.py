@@ -159,7 +159,7 @@ def format_date_only(date) -> str:
     if date is None or date == '':
         return None
     format_string = "%Y-%m-%d"
-    return date.replace(tzinfo=datetime.timezone.utc).astimezone(tz=local_tz).strftime(format_string)
+    return date.strftime(format_string)
 
 def yes_no_string_to_bool(value):
     if value is None or value == '':
