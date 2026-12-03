@@ -441,6 +441,25 @@ class TestImageDataUrl:
 
 
 class TestBuildHtml:
+    @pytest.mark.parametrize('value, expected', [
+        ('1990-01-01T23:30:00-08:00', '1990-01-02'),
+        ('1990-01-01T00:30:00+02:00', '1989-12-31'),
+        ('1990-01-01T12:00:00Z', '1990-01-01'),
+        ('1990-01-01T12:00:00', '1990-01-01'),
+        ('1990-01-01', '1990-01-01'),
+    ])
+    def test_utc_date_filter(self, tmp_path, value, expected):
+        template = tmp_path / 'date.html'
+        template.write_text('{{ data.date | utc_date }}')
+        html, _ = print_middleware._build_html(str(template), {'date': value}, 'html')
+        assert html == expected
+
+    def test_utc_date_filter_rejects_invalid_date(self, tmp_path):
+        template = tmp_path / 'date.html'
+        template.write_text('{{ data.date | utc_date }}')
+        with pytest.raises(ValueError):
+            print_middleware._build_html(str(template), {'date': 'not-a-date'}, 'html')
+
     def test_inlines_relative_images_only(self, template_file):
         print_middleware._image_data_url.cache_clear()
         html, template_data = print_middleware._build_html(template_file, _data("Bob"), "pdf")

@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 from jinja2 import ChainableUndefined, Environment, FileSystemLoader, select_autoescape
 from python.prohibition_web_svc.helpers import change_report_helper
+from python.prohibition_web_svc.middleware import print_middleware
 
 TEMPLATES = Path(__file__).resolve().parents[2] / 'templates'
 
@@ -112,6 +113,7 @@ def test_logs_counts_never_values(caplog):
 def _render(data, copy_type='icbc', **print_options):
     env = Environment(loader=FileSystemLoader(str(TEMPLATES)), autoescape=select_autoescape(['html', 'xml']),
                       undefined=ChainableUndefined)
+    env.filters['utc_date'] = print_middleware._format_utc_date
     data = dict(data, print_options={'type': copy_type, 'email': '', 'is_draft': False, **print_options})
     # As the renderer does: per copy, deleted rows put back or the context dropped.
     data = change_report_helper.context_for_copy(dict(data, output_type='pdf'))
@@ -121,6 +123,74 @@ def _render(data, copy_type='icbc', **print_options):
 def _cell_classes(html, label):
     match = re.search(r'<div class="([^"]*)">\s*<label class="grid-label">' + re.escape(label), html)
     return match.group(1).split()
+
+
+def test_template_renders_entity_birth_date_at_midnight_in_utc_on_both_copies():
+    data = copy.deepcopy(PARENT)
+    data['entities'][0]['date_of_birth'] = '1990-01-01T00:00:00-08:00'
+    html = _render(data)
+    values = re.findall(
+        r'Date of Birth \(yyyy-mm-dd\)</label><br>\s*'
+        r'<div class="grid-input grid-display" contenteditable="false">\s*([^<]*)</div>',
+        html,
+    )
+    assert [value.strip() for value in values] == ['1990-01-01', '', '1990-01-01', '']
+
+
+def test_template_renders_entity_birth_date_in_utc_on_both_copies():
+    data = copy.deepcopy(PARENT)
+    data['entities'][0]['date_of_birth'] = '1990-01-01T23:30:00-08:00'
+    html = _render(data)
+    values = re.findall(
+        r'Date of Birth \(yyyy-mm-dd\)</label><br>\s*'
+        r'<div class="grid-input grid-display" contenteditable="false">\s*([^<]*)</div>',
+        html,
+    )
+    assert [value.strip() for value in values] == ['1990-01-02', '', '1990-01-02', '']
+
+
+def test_template_renders_collision_dates_in_utc():
+    data = dict(PARENT, date_collision='2025-01-01T23:30:00-08:00',
+                date_reported='2025-01-02T00:30:00+02:00',
+                icbc_submission_date='2025-01-03T23:30:00-08:00')
+    expected = {
+        'Date of Collision (yyyy-mm-dd)': ['2025-01-02', '2025-01-02'],
+        'Date Reported (yyyy-mm-dd)': ['2025-01-01'],
+        'Date Submitted to ICBC ': ['2025-01-04'],
+    }
+    for fields, dates in ((data, expected), (dict(data, date_collision='', date_reported=None,
+                                                 icbc_submission_date=''),
+                                           {label: [''] * len(values) for label, values in expected.items()})):
+        html = _render(fields)
+        for label, values in dates.items():
+            matches = re.findall(
+                re.escape(label) + r'</label><br>\s*'
+                r'<div class="grid-input grid-display" contenteditable="false">\s*([^<]*)</div>',
+                html,
+            )
+            assert [value.strip() for value in matches] == values
+
+
+def test_template_renders_collision_dates_in_utc_at_midnight():
+    data = dict(PARENT, date_collision='2025-01-01T00:00:00-08:00',
+                date_reported='2025-01-02T00:00:00-02:00',
+                icbc_submission_date='2025-01-03T00:00:00-08:00')
+    expected = {
+        'Date of Collision (yyyy-mm-dd)': ['2025-01-01', '2025-01-01'],
+        'Date Reported (yyyy-mm-dd)': ['2025-01-02'],
+        'Date Submitted to ICBC ': ['2025-01-03'],
+    }
+    for fields, dates in ((data, expected), (dict(data, date_collision='', date_reported=None,
+                                                 icbc_submission_date=''),
+                                           {label: [''] * len(values) for label, values in expected.items()})):
+        html = _render(fields)
+        for label, values in dates.items():
+            matches = re.findall(
+                re.escape(label) + r'</label><br>\s*'
+                r'<div class="grid-input grid-display" contenteditable="false">\s*([^<]*)</div>',
+                html,
+            )
+            assert [value.strip() for value in matches] == values
 
 
 def test_template_highlights_changed_cells_only():

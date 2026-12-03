@@ -1032,14 +1032,14 @@ class TestPrepIcbcPayload:
             args["event_status"] = event_status
         return args
 
-    @patch("python.form_handler.actions.date_time_to_local_tz_string", return_value="20240101")
+    @patch("python.form_handler.actions.format_date_only", return_value="20240101")
     def test_returns_true_and_sets_icbc_payload(self, _mock_dt):
         args = self._base_args(event_type="24h")
         result, out_args = actions.prep_icbc_payload(**args)
         assert result is True
         assert "icbc_payload" in out_args
 
-    @patch("python.form_handler.actions.date_time_to_local_tz_string", return_value="20240101")
+    @patch("python.form_handler.actions.format_date_only", return_value="20240101")
     def test_skips_when_event_status_is_sent(self, _mock_dt):
         args = self._base_args(event_status="sent")
         args["db"].session.query.side_effect = AssertionError("should not query DB")
@@ -1054,21 +1054,21 @@ class TestPrepIcbcPayload:
         assert "error" in out_args
         assert out_args["error"]["error_code"] == ErrorCode.I02
 
-    @patch("python.form_handler.actions.date_time_to_local_tz_string", return_value="20240101")
+    @patch("python.form_handler.actions.format_date_only", return_value="20240101")
     def test_section_set_correctly_for_24h_alcohol(self, _mock_dt):
         args = self._base_args(event_type="24h")
         args["event_data"]["type_of_prohibition"] = "alcohol"
         _, out_args = actions.prep_icbc_payload(**args)
         assert out_args["icbc_payload"]["section"] == "215.2"
 
-    @patch("python.form_handler.actions.date_time_to_local_tz_string", return_value="20240101")
+    @patch("python.form_handler.actions.format_date_only", return_value="20240101")
     def test_section_set_correctly_for_12h_drugs(self, _mock_dt):
         args = self._base_args(event_type="12h")
         args["event_data"]["type_of_prohibition"] = "drugs"
         _, out_args = actions.prep_icbc_payload(**args)
         assert out_args["icbc_payload"]["section"] == "90.321"
 
-    @patch("python.form_handler.actions.date_time_to_local_tz_string", return_value="20240101")
+    @patch("python.form_handler.actions.format_date_only", return_value="20240101")
     def test_dl_number_zero_padded_to_8_chars(self, _mock_dt):
         args = self._base_args(event_type="24h")
         args["event_data"]["driver_licence_no"] = "12345"
