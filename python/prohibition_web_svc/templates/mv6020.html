@@ -782,7 +782,7 @@
                 <div class="grid-table grid-table-3col">
                     <div class="grid-cell{{ cr('date_collision') }}">
                         <label class="grid-label">Date of Collision (yyyy-mm-dd)</label><br>
-                        <div class="grid-input grid-display" contenteditable="false">{{ data.date_collision[:10] if
+                        <div class="grid-input grid-display" contenteditable="false">{{ data.date_collision | utc_date if
                             data.date_collision else '' }}</div>
                     </div>
                     <div class="grid-cell{{ cr('reported_same_day') }}">
@@ -795,7 +795,7 @@
                     </div>
                     <div class="grid-cell{{ cr('date_reported') }}">
                         <label class="grid-label">Date Reported (yyyy-mm-dd)</label><br>
-                        <div class="grid-input grid-display" contenteditable="false">{{ data.date_reported[:10] if
+                        <div class="grid-input grid-display" contenteditable="false">{{ data.date_reported | utc_date if
                             data.date_reported else '' }}</div>
                     </div>
                     <div class="grid-cell{{ cr('collision_type') }}">
@@ -1100,7 +1100,7 @@
                         </div>
                         <div class="grid-cell{{ crc(['date_of_birth'], cr_entity) }}">
                             <label class="grid-label">Date of Birth (yyyy-mm-dd)</label><br>
-                            <div class="grid-input grid-display" contenteditable="false">{{ entity.date_of_birth[:10] if
+                            <div class="grid-input grid-display" contenteditable="false">{{ entity.date_of_birth | utc_date if
                                 entity.date_of_birth else '' }}</div>
                         </div>
                         <div class="grid-cell{{ crc(['age_at_collision'], cr_entity) }}">
@@ -1752,7 +1752,7 @@
                         <div class="grid-cell{{ crc(['icbc_submission_date']) }}">
                             <label class="grid-label">Date Submitted to ICBC </label><br>
                             <div class="grid-input grid-display" contenteditable="false">
-                                {%if data.icbc_submission_date %}{{ data.icbc_submission_date[:10] }}{% endif %}</div>
+                                {%if data.icbc_submission_date %}{{ data.icbc_submission_date | utc_date }}{% endif %}</div>
                         </div>
                         <div class="grid-cell{{ crc(['investigated_by_traffic_analyst']) }}">
                             <label class="grid-label">Investigated by Traffic Analyst? </label><br>
@@ -1834,7 +1834,7 @@
                             <div class="grid-cell{{ crc(['date_collision']) }}">
                                 <label class="grid-label">Date of Collision (yyyy-mm-dd)</label><br>
                                 <div class="grid-input grid-display" contenteditable="false">{{
-                                    data.date_collision[:10] if data.date_collision else '' }}</div>
+                                    data.date_collision | utc_date if data.date_collision else '' }}</div>
                             </div>
                             <div class="grid-cell{{ crc(['time_collision']) }}">
                                 <label class="grid-label">Time of Collision (hh:mm)</label><br>
@@ -2139,7 +2139,7 @@
                         <div class="grid-cell{{ crc(['date_of_birth'], cr_entity) }}">
                             <label class="grid-label">Date of Birth (yyyy-mm-dd)</label><br>
                             <div class="grid-input grid-display" contenteditable="false">{{
-                                entity.date_of_birth[:10] if entity.date_of_birth else '' }}</div>
+                                entity.date_of_birth | utc_date if entity.date_of_birth else '' }}</div>
                         </div>
                         <div class="grid-cell{{ crc(['vehicle_towed'], cr_entity) }}">
                             <label class="grid-label">Vehicle Towed</label><br>

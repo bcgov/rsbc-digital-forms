@@ -4,7 +4,7 @@ import copy
 import json
 import re
 import python.common.helper as helper
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from zipfile import ZipFile
@@ -121,6 +121,13 @@ _IMAGE_MIME_TYPES = {
 MAX_CONCURRENT_RENDERS = 5
 
 
+def _format_utc_date(value: str) -> str:
+    parsed = datetime.fromisoformat(value.removesuffix('Z') + '+00:00' if value.endswith('Z') else value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).date().isoformat()
+
+
 @lru_cache(maxsize=64)
 def _image_data_url(image_path: str):
     """Return a base64 data URL for an image file, or None if it can't be read."""
@@ -147,6 +154,7 @@ def _build_html(template_path: str, data: dict, output_type: str):
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    env.filters['utc_date'] = _format_utc_date
     tpl = env.get_template(template_name)
     # Change report: police/ICBC copies get the highlights and deleted rows, other copies none.
     template_data = change_report_helper.context_for_copy({**data, 'output_type': output_type})
