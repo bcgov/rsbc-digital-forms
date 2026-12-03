@@ -4,7 +4,7 @@ import copy
 import json
 import re
 import python.common.helper as helper
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from zipfile import ZipFile
@@ -14,7 +14,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from playwright.async_api import async_playwright
 from python.common.enums import ErrorCode
 from python.common.logging_utils import get_logger
-from python.prohibition_web_svc.helpers import mv6020_helper
+from python.prohibition_web_svc.helpers import change_report_helper, mv6020_helper
 from python.prohibition_web_svc.models.print_request_payload import PrintRequestPayload
 from python.common.models.base import db
 
@@ -121,6 +121,13 @@ _IMAGE_MIME_TYPES = {
 MAX_CONCURRENT_RENDERS = 5
 
 
+def _format_utc_date(value: str) -> str:
+    parsed = datetime.fromisoformat(value.removesuffix('Z') + '+00:00' if value.endswith('Z') else value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).date().isoformat()
+
+
 @lru_cache(maxsize=64)
 def _image_data_url(image_path: str):
     """Return a base64 data URL for an image file, or None if it can't be read."""
@@ -147,8 +154,10 @@ def _build_html(template_path: str, data: dict, output_type: str):
         trim_blocks=True,
         lstrip_blocks=True,
     )
+    env.filters['utc_date'] = _format_utc_date
     tpl = env.get_template(template_name)
-    template_data = {**data, 'output_type': output_type}
+    # Change report: police/ICBC copies get the highlights and deleted rows, other copies none.
+    template_data = change_report_helper.context_for_copy({**data, 'output_type': output_type})
     html_str = tpl.render(data=template_data)
 
     def replace_image_src(match):
@@ -268,6 +277,27 @@ async def render_with_playwright_async(template_path: str, data: dict, output_ty
     """Render the Jinja template using Playwright."""
     results = await render_many_with_playwright_async(template_path, [data], output_type)
     return results[0]
+
+def add_change_report_context(**kwargs) -> tuple:
+    """Highlight what a change report changed, in previews and downloads.
+
+    The form reads the parent revision from Form.io and sends it as payload.parentData,
+    as Camunda does for the emails. Built for every copy; the renderer keeps it on the
+    police and ICBC copies only (change_report_helper.context_for_copy). Without the
+    parent, those copies render with a banner saying the changes could not be
+    highlighted. Never fails the print.
+    """
+    logger.verbose('inside add_change_report_context()')
+    try:
+        payload = kwargs.get('payload') or {}
+        data = payload.get('data') or {}
+        parent_data = payload.pop('parentData', None)
+        if change_report_helper.is_change_report(data):
+            data['change_report'] = change_report_helper.build_context(data, parent_data)
+    except Exception as e:
+        logger.error(f'change report context failed; printing without highlights: {type(e).__name__}')
+    return True, kwargs
+
 
 def render_with_playwright(template_path: str, data: dict, output_type: str = "pdf"):
     """Synchronous wrapper for the async Playwright render function."""
@@ -431,6 +461,9 @@ def log_payload_to_splunk(**kwargs) -> tuple:
         payload = request.get_json()
         payload = copy.deepcopy(payload)
         payload_masked = mv6020_helper.mask_collision_sensitive_data(payload)
+        # change report previews also carry the parent revision
+        if isinstance(payload_masked.get('parentData'), dict):
+            payload_masked['parentData'] = mv6020_helper.mask_collision_sensitive_data(payload_masked['parentData'])
         kwargs['splunk_data'] = {
             'event': 'print request received',
             'request_id': kwargs.get('request_id', ''),

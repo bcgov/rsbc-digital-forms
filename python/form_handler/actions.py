@@ -2,7 +2,7 @@ import json
 import logging
 import logging.config
 from python.common import form_middleware
-from python.common.helper import date_time_to_local_tz_string
+from python.common.helper import format_date_time
 from python.common.models.agency import Agency
 from python.form_handler.config import Config
 import logging
@@ -11,7 +11,7 @@ from minio import Minio
 from python.common.models import Event,VIForm,TwentyFourHourForm,TwelveHourForm,IRPForm,User,AgencyCrossref,CityCrossRef,JurisdictionCrossRef,ImpoundReasonCodes,IloIdCrossRef,ImpoundLotOperator,SubmissionFormRef,SubmissionEvent,AgencyAdmin
 from python.form_handler.geocoding_service import get_coordinates
 from python.form_handler.icbc_service import submit_to_icbc
-from python.form_handler.rsi_email import send_email_to_rsiops, send_error_to_rsiops
+from python.form_handler.rsi_email import send_error_to_rsiops
 from python.form_handler.vips_service import create_vips_doc,create_vips_imp
 from python.form_handler.payloads import vips_payload,vips_document_payload
 from python.form_handler.message import encode_message
@@ -19,8 +19,6 @@ from python.form_handler.helper import decryptPdf_method1,convertDateTime,conver
 from python.common.error_middleware import record_error
 from python.common.enums import ErrorCode
 
-import fitz
-import base64
 import os
 
 logging.config.dictConfig(Config.LOGGING)
@@ -514,7 +512,7 @@ def prep_icbc_payload(**args)->tuple:
         # convert date_of_driving to string
         date_of_driving=event_data.get("date_of_driving")
         if date_of_driving is not None:
-            date_of_driving=date_time_to_local_tz_string(date_of_driving, "%Y%m%d")
+            date_of_driving=format_date_time(date_of_driving, '%Y%m%d')
             tmp_payload["violationDate"]=date_of_driving
         if "time_of_driving" in event_data: 
             tmp_payload["violationTime"]=event_data["time_of_driving"].replace(" ", "")
