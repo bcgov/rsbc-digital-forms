@@ -1077,6 +1077,38 @@ class TestPrepIcbcPayload:
 
 
 # ---------------------------------------------------------------------------
+# prep_vips_payload
+# ---------------------------------------------------------------------------
+
+class TestPrepVipsPayload:
+    def test_lookup_uses_local_operator_id(self):
+        db = _make_db_mock()
+        db.session.query.return_value.filter.return_value.all.return_value = [
+            SimpleNamespace(vips_impound_lot_operator_id=123)
+        ]
+        args = {
+            "app": _make_app_mock(),
+            "db": db,
+            "event_data": {"impound_lot_operator": 5},
+            "form_data": {},
+            "user_data": {"first_name": "A", "last_name": "Officer"},
+        }
+        with patch("python.form_handler.actions.vips_payload", {
+            "vipsImpoundCreate": {},
+            "vipsRegistrationCreateArray": [],
+            "vipsVehicleCreate": {},
+        }):
+            result, out_args = actions.prep_vips_payload(**args)
+
+        assert result is True
+        assert out_args["vips_payload"]["vipsImpoundCreate"]["impoundLotOperatorId"] == 123
+        db.session.query.assert_called_once_with(actions.IloIdCrossRef)
+        condition = db.session.query.return_value.filter.call_args.args[0]
+        assert condition.left.name == "impound_lot_operator_id"
+        assert condition.right.value == 5
+
+
+# ---------------------------------------------------------------------------
 # create_vips_document
 # ---------------------------------------------------------------------------
 

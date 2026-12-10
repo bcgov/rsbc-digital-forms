@@ -8,7 +8,7 @@ from python.form_handler.config import Config
 import logging
 import json
 from minio import Minio
-from python.common.models import Event,VIForm,TwentyFourHourForm,TwelveHourForm,IRPForm,User,AgencyCrossref,CityCrossRef,JurisdictionCrossRef,ImpoundReasonCodes,IloIdCrossRef,ImpoundLotOperator,SubmissionFormRef,SubmissionEvent,AgencyAdmin
+from python.common.models import Event,VIForm,TwentyFourHourForm,TwelveHourForm,IRPForm,User,AgencyCrossref,CityCrossRef,JurisdictionCrossRef,ImpoundReasonCodes,IloIdCrossRef,SubmissionFormRef,SubmissionEvent,AgencyAdmin
 from python.form_handler.geocoding_service import get_coordinates
 from python.form_handler.icbc_service import submit_to_icbc
 from python.form_handler.rsi_email import send_error_to_rsiops
@@ -757,27 +757,14 @@ def prep_vips_payload(**args)->tuple:
         ilo_id_from_db=event_data.get("impound_lot_operator",None)
         if ilo_id_from_db:
             with application.app_context():
-                ilo_data_db = db.session.query(ImpoundLotOperator) \
-                    .filter(ImpoundLotOperator.id == ilo_id_from_db) \
+                ilo_cross_ref = db.session.query(IloIdCrossRef) \
+                    .filter(IloIdCrossRef.impound_lot_operator_id == ilo_id_from_db) \
                     .all()
-                if len(ilo_data_db) == 0:
-                    logging.error("ilo db data not found")
+                if len(ilo_cross_ref) == 0:
+                    logging.error("ilo cross ref data not found")
                 else:
-                    for i in ilo_data_db:
-                        ilo_dict = i.__dict__
-                        ilo_dict.pop('_sa_instance_state', None)
-                        tmp_ilo_name=ilo_dict["name"]
-                        ilo_cross_ref = db.session.query(IloIdCrossRef) \
-                            .filter(IloIdCrossRef.ilo_name == tmp_ilo_name) \
-                            .all()
-                        if len(ilo_cross_ref) == 0:
-                            logging.error("ilo cross ref data not found")
-                        else:
-                            for c in ilo_cross_ref:
-                                ilo_cross_ref_dict = c.__dict__
-                                ilo_cross_ref_dict.pop('_sa_instance_state', None)
-                                tmp_ilo_id=ilo_cross_ref_dict["vips_impound_lot_operator_id"]
-                                break
+                    for c in ilo_cross_ref:
+                        tmp_ilo_id=c.vips_impound_lot_operator_id
                         break
         tmp_payload["vipsImpoundCreate"]["impoundLotOperatorId"]=tmp_ilo_id
 
