@@ -1,11 +1,113 @@
+import logging
+import uuid
+
+import requests
+from sqlalchemy.exc import SQLAlchemyError
+
 from python.common import splunk
+from python.common.models.submission_event import SubmissionEvent
 from python.form_handler import actions, rsi_email
+from python.form_handler import actions_vips_irp, actions_vips_vi
+from python.form_handler.actions_vips_common import VipsMappingError, post_vips
 
 VIPS = 'VIPS'
+VIPS_API = 'VIPS API'
 
 def get_submission_event_id(**args)->tuple:
     args['destination']=VIPS
     return actions.get_submission_event_id(**args)
+
+
+def get_api_submission_event(**args):
+    try:
+        with args['app'].app_context():
+            event = args['db'].session.query(SubmissionEvent).filter_by(
+                form_ref_id=args['storage_ref']['form_ref_id'], destination=VIPS_API
+            ).one_or_none()
+            if event is None:
+                # Forms saved before this destination was introduced must not be sent on retry.
+                logging.warning('No VIPS API submission event for pre-existing form %s',
+                                args['storage_ref']['form_ref_id'])
+                args[VIPS_API] = {'status': 'sent'}
+            else:
+                args['submission_event_id'] = event.submission_event_id
+                args[VIPS_API] = {'status': event.status}
+    except SQLAlchemyError:
+        logging.exception('Unable to load VIPS API submission event')
+        return False, args
+    return True, args
+
+
+def set_api_processing(**args):
+    return set_api_status('processing', args)
+
+
+def set_api_sent(**args):
+    return set_api_status('sent', args)
+
+
+def set_api_retrying(**args):
+    return set_api_status('retrying', args)
+
+
+def set_api_error(**args):
+    return set_api_status('error', args)
+
+
+def set_api_status(status, args):
+    try:
+        with args['app'].app_context():
+            actions._update_submission_event_status(args['db'], args['submission_event_id'], status)
+            args['db'].session.commit()
+    except SQLAlchemyError:
+        logging.exception('Unable to update VIPS API submission status')
+        return False, args
+    return True, args
+
+
+def prepare_api_payload(**args):
+    try:
+        builder = {'vi': actions_vips_vi, 'irp': actions_vips_irp}[args['event_type']]
+        with args['app'].app_context():
+            args['vips_api_payload'] = builder.build_payload(
+                args['db'].session, args['event_data'], args['form_data'],
+                args['user_data'], args['agency_data'])
+    except (VipsMappingError, SQLAlchemyError) as exc:
+        logging.error('Cannot prepare VIPS API submission for event %s: %s',
+                      args['message'].get('event_id'), exc)
+        return False, args
+    return True, args
+
+
+def send_api_payload(**args):
+    args['request_id'] = str(uuid.uuid4())
+    try:
+        endpoint = {'vi': 'impoundments', 'irp': 'prohibitions'}[args['event_type']]
+        response = post_vips(endpoint, args['vips_api_payload'], args['request_id'])
+    except (requests.RequestException, VipsMappingError, ValueError) as exc:
+        logging.error('VIPS API submission failed for event %s, request %s: %s',
+                      args['message'].get('event_id'), args['request_id'], exc)
+        args['splunk_data'] = {
+            'event': 'VIPS API submission failed',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+        }
+        return False, args
+    args['splunk_data'] = {
+        'event': 'VIPS API submission sent',
+        'event_id': args['message'].get('event_id'),
+        'event_type': args['event_type'],
+    }
+    if response.status_code == 201:
+        try:
+            response_data = response.json()
+        except ValueError:
+            logging.warning('VIPS API returned invalid JSON for request %s', args['request_id'])
+        else:
+            if isinstance(response_data, dict) and response_data.get('impoundmentId') is not None:
+                args['splunk_data']['impoundmentId'] = response_data['impoundmentId']
+    return True, args
+
 
 def send_to_vips_actions() -> list:
     return [ 
@@ -20,4 +122,28 @@ def send_to_vips_actions() -> list:
         ]},
         {"try": actions.update_event_status, "event": VIPS, "fail": []},
         {"try": splunk.log_to_splunk, "event": VIPS, "fail": []},
+    ]
+
+
+def send_to_vips_api_actions() -> list:
+    return [
+        {"try": get_api_submission_event, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+        ]},
+        {"try": set_api_processing, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+        ]},
+        {"try": prepare_api_payload, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_persistent_failed_queue, "fail": []},
+            {"try": set_api_error, "fail": []},
+        ]},
+        {"try": send_api_payload, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+            {"try": set_api_retrying, "fail": []},
+            {"try": splunk.log_to_splunk, "fail": []},
+        ]},
+        {"try": set_api_sent, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+        ]},
+        {"try": splunk.log_to_splunk, "event": VIPS_API, "fail": []},
     ]

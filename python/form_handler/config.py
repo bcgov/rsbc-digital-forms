@@ -78,6 +78,10 @@ class Config():
     VIPS_ROOT = os.getenv('VIPS_ROOT', 'http://localhost:5003')
     VIPS_API_USERNAME = os.getenv('VIPS_API_USERNAME', 'user')
     VIPS_API_PASSWORD = os.getenv('VIPS_API_PASSWORD', 'password')
+    VIPS_API_ROOT_URL = os.getenv('VIPS_API_ROOT_URL')
+    VIPS_TOKEN_URL = os.getenv('VIPS_TOKEN_URL')
+    VIPS_CLIENT_ID = os.getenv('VIPS_CLIENT_ID')
+    VIPS_CLIENT_SECRET = os.getenv('VIPS_CLIENT_SECRET')
 
     COMM_SERV_AUTH_URL = os.getenv('COMM_SERV_AUTH_URL', 'http://localhost')
     COMM_SERV_API_ROOT_URL = os.getenv('COMM_SERV_API_ROOT_URL', 'http://localhost')

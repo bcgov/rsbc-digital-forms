@@ -527,8 +527,9 @@ def test_save_event_pdf_vi_form_with_extra_page_success(mock_db_session):
             form_version='1.0',
             storage_key='forms-bucket/abc123_encrypted.pdf',
         )
-        assert mock_submission_event.call_count == 3
+        assert mock_submission_event.call_count == 4
         mock_submission_event.assert_any_call(destination='VIPS')
+        mock_submission_event.assert_any_call(destination='VIPS API')
         mock_submission_event.assert_any_call(destination='ADMIN')
         mock_submission_event.assert_any_call(destination='ODW')
         mock_db_session.add.assert_called()
@@ -596,6 +597,7 @@ def test_save_event_pdf_irp_form_success(mock_db_session):
             storage_key='forms-bucket/irp123_encrypted.pdf',
         )
         mock_submission_event.assert_any_call(destination='VIPS')
+        mock_submission_event.assert_any_call(destination='VIPS API')
         mock_submission_event.assert_any_call(destination='RTS')
         mock_db_session.add.assert_called()
         assert mock_db_session.add.call_count == 2  # FormStorageRefs + SubmissionFormRef

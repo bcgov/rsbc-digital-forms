@@ -1,0 +1,320 @@
+from datetime import datetime
+from contextlib import nullcontext
+from types import SimpleNamespace
+from unittest.mock import Mock
+from uuid import UUID
+
+import pytest
+import requests
+import sqlalchemy as sa
+from sqlalchemy.orm import Session
+
+from python.common.models.agency_crossref import AgencyCrossref
+from python.common.models.city import City
+from python.common.models.ilo_id_crossref import IloIdCrossRef
+from python.common.models.impound_reason_codes import ImpoundReasonCodes
+from python.common.models.irp_cause_crossref import IRPCauseCrossRef
+from python.common.models.jurisdiction_crossref import JurisdictionCrossRef
+from python.common.models.province_crossref import ProvinceCrossRef
+from python.common.models.vehicle import Vehicle
+from python.form_handler import actions_vips, actions_vips_common, actions_vips_irp, actions_vips_vi, business
+from python.form_handler.actions_vips_common import VipsMappingError
+from python.form_handler.helper import middle_logic
+
+
+class References:
+    def get(self, model, key):
+        data = {
+            (AgencyCrossref, 1): SimpleNamespace(vips_policedetachments_agency_id='123'),
+            (JurisdictionCrossRef, 'CA_BC'): SimpleNamespace(vips_jurisdictions_objectCd='BC'),
+            (ProvinceCrossRef, 'CA_BC'): SimpleNamespace(vips_province_code='BC', vips_country_code='CAN'),
+            (ImpoundReasonCodes, 'EXSPEED'): SimpleNamespace(vips_value_cd='EXSPEED'),
+            (IRPCauseCrossRef, 'BACFAIL'): SimpleNamespace(vips_original_cause_code='IRP90FAIL'),
+        }
+        return data.get((model, key))
+
+
+@pytest.fixture
+def data():
+    event = {
+        'agency_file_no': '26-123', 'vehicle_registration_no': '12345',
+        'driver_given_name': 'JANE', 'driver_last_name': 'DOE',
+        'driver_jurisdiction': 'CA_BC', 'driver_prov': 'CA_BC',
+        'driver_address': '123 MAIN', 'driver_city': 'VICTORIA',
+        'confirmation_of_service_date': datetime(2026, 12, 10, 4, 30),
+    }
+    return References(), event, {'first_name': 'A', 'last_name': 'OFFICER', 'badge_number': '42'}, {'id': 1}
+
+
+def test_vi_payload_maps_required_fields_and_preserves_notice(data):
+    session, event, user, agency = data
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True, 'driver_is_regist_owner': 'YES',
+    }, user, agency)
+    assert result['impoundment']['impoundmentNoticeNo'] == '001234567'
+    assert result['impoundment']['originalCauseCds'] == ['EXSPEED']
+    assert result['impoundment']['policeDetachmentId'] == 123
+    assert result['vehicle']['registrationNo'] == '12345'
+    assert result['registrations'][0]['addresses'][0]['countryNm'] == 'CAN'
+
+
+def test_irp_payload_uses_pacific_service_date_and_mapped_cause(data):
+    session, event, user, agency = data
+    result = actions_vips_irp.build_payload(session, event, {
+        'irp_number': '219001234', 'driver_licence_seized': 'NO', 'irp_prohibition_type': 'BACFAIL',
+    }, user, agency)
+    prohibition = result['prohibition']
+    assert prohibition['noticeServedDt'] == '2026-12-09'
+    assert prohibition['driverLicenceSeized'] is False
+    assert prohibition['originalCauseCd'] == 'IRP90FAIL'
+    assert prohibition['prohibitionNoticeNo'] == '219001234'
+
+
+def test_missing_required_data_fails_mapping(data):
+    session, event, user, agency = data
+    event['confirmation_of_service_date'] = None
+    with pytest.raises(VipsMappingError, match='service date'):
+        actions_vips_irp.build_payload(session, event, {
+            'irp_number': '219001234', 'driver_licence_seized': 'YES', 'irp_prohibition_type': 'BACFAIL',
+        }, user, agency)
+    with pytest.raises(VipsMappingError, match='impoundment reason'):
+        actions_vips_vi.build_payload(session, event, {}, user, agency)
+
+
+def test_missing_required_cross_references_fail(data):
+    session, event, user, agency = data
+    with pytest.raises(VipsMappingError, match='agency'):
+        actions_vips_irp.build_payload(session, event, {
+            'irp_number': '219001234', 'driver_licence_seized': 'YES', 'irp_prohibition_type': 'BACFAIL',
+        }, user, {'id': 999})
+    with pytest.raises(VipsMappingError, match='IRP cause'):
+        actions_vips_irp.build_payload(session, event, {
+            'irp_number': '219001234', 'driver_licence_seized': 'YES', 'irp_prohibition_type': 'UNKNOWN',
+        }, user, agency)
+    with pytest.raises(VipsMappingError, match='impound reason'):
+        actions_vips_vi.build_payload(session, event, {
+            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'street_racing': True,
+        }, user, agency)
+
+
+@pytest.mark.parametrize('form_type', ['vi', 'irp'])
+def test_missing_optional_cross_references_are_omitted(data, form_type, caplog):
+    references, event, user, agency = data
+    session = Mock()
+    session.get.side_effect = references.get
+    session.query.return_value.filter.return_value.first.return_value = None
+    event.update(driver_jurisdiction='unknown', driver_prov='unknown', offence_city='unknown',
+                 impound_lot_operator=999, vehicle_jurisdiction='unknown',
+                 vehicle_style='unknown', vehicle_mk_md='unknown')
+    if form_type == 'vi':
+        result = actions_vips_vi.build_payload(session, event, {
+            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'excessive_speed': True,
+        }, user, agency)
+        assert 'dlJurisdictionCd' not in result['impoundment']
+        assert 'impoundLotOperatorId' not in result['impoundment']
+        assert 'seizureLocationTxt' not in result['impoundment']
+        assert 'lpJurisdictionCd' not in result['vehicle']
+        assert 'vehicleStyleTxt' not in result['vehicle']
+        assert 'vehicleMakeTxt' not in result['vehicle']
+        driver = result['registrations'][0]
+    else:
+        result = actions_vips_irp.build_payload(session, event, {
+            'irp_number': '219001234', 'driver_licence_seized': 'YES', 'irp_prohibition_type': 'BACFAIL',
+        }, user, agency)
+        assert 'cityNm' not in result['prohibition']
+        driver = result['registration']
+    assert 'licence' not in driver
+    assert 'provinceCd' not in driver['addresses'][0]
+    assert 'countryNm' not in driver['addresses'][0]
+    assert 'No optional' in caplog.text
+
+
+def test_empty_optional_reference_values_are_omitted(data):
+    references, event, user, agency = data
+    session = Mock()
+
+    def get(model, key):
+        if model == JurisdictionCrossRef:
+            return SimpleNamespace(vips_jurisdictions_objectCd=None)
+        if model == IloIdCrossRef:
+            return SimpleNamespace(vips_impound_lot_operator_id=None)
+        return references.get(model, key)
+
+    session.get.side_effect = get
+    event['impound_lot_operator'] = 1
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True,
+    }, user, agency)
+    assert 'impoundLotOperatorId' not in result['impoundment']
+    assert 'dlJurisdictionCd' not in result['impoundment']
+    assert 'licence' not in result['registrations'][0]
+
+
+@pytest.mark.parametrize('status,success', [(201, True), (409, True), (400, False), (503, False)])
+def test_api_accepts_created_and_duplicate_only(monkeypatch, status, success):
+    config = actions_vips_common.Config
+    for key in ('VIPS_API_ROOT_URL', 'VIPS_TOKEN_URL', 'VIPS_CLIENT_ID', 'VIPS_CLIENT_SECRET'):
+        monkeypatch.setattr(config, key, 'test')
+    token = Mock()
+    token.json.return_value = {'access_token': 'token'}
+    result = Mock(status_code=status)
+    post = Mock(side_effect=[token, result])
+    monkeypatch.setattr(actions_vips_common.requests, 'post', post)
+    if success:
+        actions_vips_common.post_vips('prohibitions', {'prohibition': {}}, 'correlation-123')
+    else:
+        with pytest.raises(requests.HTTPError):
+            actions_vips_common.post_vips('prohibitions', {'prohibition': {}}, 'correlation-123')
+    assert post.call_args.kwargs['headers']['Authorization'] == 'Bearer token'
+    assert post.call_args.kwargs['headers']['X-Correlation-ID'] == 'correlation-123'
+
+
+@pytest.mark.parametrize('status,body,expected', [
+    (201, {'impoundmentId': 456}, 456),
+    (201, {'prohibitionId': 789}, None),
+    (201, {}, None),
+    (409, {'impoundmentId': 456}, None),
+])
+def test_impoundment_id_logged_only_for_created_response(monkeypatch, status, body, expected):
+    config = actions_vips_common.Config
+    for key in ('VIPS_API_ROOT_URL', 'VIPS_TOKEN_URL', 'VIPS_CLIENT_ID', 'VIPS_CLIENT_SECRET'):
+        monkeypatch.setattr(config, key, 'test')
+    token = Mock()
+    token.json.return_value = {'access_token': 'token'}
+    response = Mock(status_code=status)
+    response.json.return_value = body
+    monkeypatch.setattr(actions_vips_common.requests, 'post', Mock(side_effect=[token, response]))
+    splunk_post = Mock()
+    monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
+
+    success, args = actions_vips.send_api_payload(
+        event_type='vi', message={'event_id': 1}, vips_api_payload={},
+        config=SimpleNamespace(OPENSHIFT_PLATE='test'))
+    assert success
+    actions_vips.splunk.log_to_splunk(**args)
+    event = splunk_post.call_args.args[0]['event']
+    assert event.get('impoundmentId') == expected
+    assert event['request_id'] == args['request_id']
+    if status == 409:
+        response.json.assert_not_called()
+
+
+def test_invalid_created_response_json_does_not_retry(monkeypatch, caplog):
+    response = Mock(status_code=201)
+    response.json.side_effect = ValueError('invalid JSON')
+    monkeypatch.setattr(actions_vips, 'post_vips', Mock(return_value=response))
+    success, args = actions_vips.send_api_payload(
+        event_type='vi', message={'event_id': 1}, vips_api_payload={})
+    assert success
+    assert 'impoundmentId' not in args['splunk_data']
+    assert 'invalid JSON' in caplog.text
+
+
+def test_vips_api_pipeline_has_separate_destination():
+    email_pipeline = actions_vips.send_to_vips_actions()
+    api_pipeline = actions_vips.send_to_vips_api_actions()
+    assert {step['event'] for step in email_pipeline} == {'VIPS'}
+    assert {step['event'] for step in api_pipeline} == {'VIPS API'}
+    assert any(step['try'] is actions_vips.send_api_payload for step in api_pipeline)
+    for form_type in ('vi', 'irp'):
+        pipeline = business.process_incoming_form()[form_type]
+        email_index = next(i for i, step in enumerate(pipeline) if step.get('event') == 'VIPS')
+        api_index = next(i for i, step in enumerate(pipeline) if step.get('event') == 'VIPS API')
+        assert email_index < api_index
+
+
+def test_vi_resolves_city_code_and_vehicle_make_model(data):
+    _, event, user, agency = data
+    engine = sa.create_engine('sqlite://')
+    for model in (AgencyCrossref, City, Vehicle, ImpoundReasonCodes, JurisdictionCrossRef, ProvinceCrossRef):
+        model.__table__.create(engine)
+    with Session(engine) as session:
+        session.add_all([
+            AgencyCrossref(agency_id=1, agency_name='Agency', vips_policedetachments_agency_id='123'),
+            City(id=1, objectCd='VCTA', objectDsc='VICTORIA'),
+            Vehicle(id=1, mk='FORD', md='MUST', search='FORD MUSTANG'),
+            ImpoundReasonCodes(df_unique_code='EXSPEED', vips_value_cd='EXSPEED'),
+            JurisdictionCrossRef(jurisdiction_code='CA_BC', vips_jurisdictions_objectCd='BC'),
+            ProvinceCrossRef(province_code='CA_BC', vips_province_code='BC', vips_country_code='CAN'),
+        ])
+        session.flush()
+        event.update(offence_city='VCTA', vehicle_mk_md='FORD-MUST')
+        result = actions_vips_vi.build_payload(session, event, {
+            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'excessive_speed': True, 'driver_is_regist_owner': 'YES',
+        }, user, agency)
+        assert result['impoundment']['seizureLocationTxt'] == 'VICTORIA'
+        assert result['vehicle']['vehicleMakeTxt'] == 'FORD'
+        assert result['vehicle']['vehicleModelTxt'] == 'MUST'
+
+
+@pytest.mark.parametrize('api_status, expected_posts, expected_status',
+                         [('pending', 1, 'sent'), ('sent', 0, 'sent')])
+def test_pipeline_sends_api_once_and_keeps_email_separate(monkeypatch, api_status, expected_posts, expected_status):
+    session = Mock()
+    session.query.return_value.filter.return_value.one.return_value = SimpleNamespace(
+        submission_event_id=10, status='sent')
+    api_event = SimpleNamespace(submission_event_id=11, status=api_status)
+    session.query.return_value.filter_by.return_value.one_or_none.return_value = api_event
+    app = Mock()
+    app.app_context.return_value = nullcontext()
+    db = SimpleNamespace(session=session)
+    posted = Mock()
+    monkeypatch.setattr(actions_vips, 'post_vips', posted)
+    monkeypatch.setattr(actions_vips_vi, 'build_payload', Mock(return_value={'impoundment': {}}))
+    splunk_post = Mock()
+    monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
+    changed = []
+    monkeypatch.setattr(actions_vips.actions, '_update_submission_event_status',
+                        lambda _db, event_id, status: changed.append((event_id, status)))
+
+    middle_logic(actions_vips.send_to_vips_actions() + actions_vips.send_to_vips_api_actions(),
+                 app=app, db=db, event_type='vi',
+                 config=SimpleNamespace(OPENSHIFT_PLATE='test'),
+                 storage_ref={'form_ref_id': 3}, message={'event_id': 1},
+                 event_data={}, form_data={}, user_data={}, agency_data={})
+    assert posted.call_count == expected_posts
+    if expected_posts:
+        assert changed == [(11, 'processing'), (11, expected_status)]
+        correlation_id = posted.call_args.args[2]
+        assert str(UUID(correlation_id)) == correlation_id
+        assert splunk_post.call_args.args[0]['event']['request_id'] == correlation_id
+    else:
+        assert not changed
+
+
+def test_pipeline_retries_timed_out_write(monkeypatch):
+    session = Mock()
+    session.query.return_value.filter.return_value.one.return_value = SimpleNamespace(
+        submission_event_id=10, status='sent')
+    session.query.return_value.filter_by.return_value.one_or_none.return_value = SimpleNamespace(
+        submission_event_id=11, status='pending')
+    app = Mock()
+    app.app_context.return_value = nullcontext()
+    db = SimpleNamespace(session=session)
+    monkeypatch.setattr(actions_vips_vi, 'build_payload', Mock(return_value={'impoundment': {}}))
+    posted = Mock(side_effect=requests.Timeout())
+    monkeypatch.setattr(actions_vips, 'post_vips', posted)
+    retry = Mock(side_effect=lambda **args: (True, args))
+    retry.__name__ = 'add_to_retry_queue'
+    monkeypatch.setattr(actions_vips.actions, 'add_to_retry_queue', retry)
+    splunk_post = Mock()
+    monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
+    changed = []
+    monkeypatch.setattr(actions_vips.actions, '_update_submission_event_status',
+                        lambda _db, event_id, status: changed.append((event_id, status)))
+
+    middle_logic(actions_vips.send_to_vips_actions() + actions_vips.send_to_vips_api_actions(),
+                 app=app, db=db, event_type='vi',
+                 config=SimpleNamespace(OPENSHIFT_PLATE='test'),
+                 storage_ref={'form_ref_id': 3}, message={'event_id': 1},
+                 event_data={}, form_data={}, user_data={}, agency_data={})
+    assert retry.call_count == 1
+    assert changed == [(11, 'processing'), (11, 'retrying')]
+    request_id = splunk_post.call_args.args[0]['event']['request_id']
+    assert str(UUID(request_id)) == request_id
+    assert posted.call_args.args[2] == request_id

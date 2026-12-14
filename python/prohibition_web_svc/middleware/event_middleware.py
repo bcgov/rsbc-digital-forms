@@ -458,7 +458,7 @@ def save_event_pdf(**kwargs) -> tuple:
                 form_version, 
                 submission_id, 
                 storage_key,
-                list_of_events=['VIPS', 'ADMIN', 'ODW'])
+                list_of_events=['VIPS', 'VIPS API', 'ADMIN', 'ODW'])
 
         if data.get('TwentyFourHour') and data.get("TwentyFourHour_form_png"):
             b64encoded = data.get("TwentyFourHour_form_png").split(",")[1]
@@ -532,7 +532,7 @@ def save_event_pdf(**kwargs) -> tuple:
                 form_version, 
                 submission_id, 
                 storage_key,
-                list_of_events=['VIPS', 'ADMIN', 'RTS', 'ODW'])
+                list_of_events=['VIPS', 'VIPS API', 'ADMIN', 'RTS', 'ODW'])
 
     except Exception as e:
         logger.error(e)

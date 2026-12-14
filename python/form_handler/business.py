@@ -6,7 +6,7 @@ from python.form_handler.actions_icbc import send_to_icbc_actions
 from python.form_handler.actions_load_event import load_event_actions
 from python.form_handler.actions_odw import send_to_odw_actions
 import python.form_handler.rsi_email as rsi_email
-from python.form_handler.actions_vips import send_to_vips_actions
+from python.form_handler.actions_vips import send_to_vips_actions, send_to_vips_api_actions
 
 
 def process_incoming_form() -> dict:
@@ -28,6 +28,7 @@ def process_incoming_form() -> dict:
         ],
         "vi": load_event_actions()
             + send_to_vips_actions()
+            + send_to_vips_api_actions()
             + send_to_admin_actions()
             + send_to_odw_actions(),
             # {"try": actions.prep_vips_document_payload, "fail": [
@@ -62,6 +63,7 @@ def process_incoming_form() -> dict:
         + send_to_odw_actions(),
         "irp": load_event_actions()
             + send_to_vips_actions()
+            + send_to_vips_api_actions()
            + send_to_admin_actions()
            + send_to_odw_actions()
     }

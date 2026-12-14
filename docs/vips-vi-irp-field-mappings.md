@@ -4,9 +4,10 @@
 
 This document compares the VIPS create-impoundment and create-prohibition request
 schemas with the digital forms models and the supplied VIPS code-table response.
-Mappings are candidates, not an implemented integration. The OpenAPI document,
-code-table response, and repository migration seeds are snapshots; they do not
-establish the contents of the current database or a live VIPS environment.
+The form handler sends VI and IRP data to the VIPS API using these mappings.
+The OpenAPI document, code-table response, and repository migration seeds are
+snapshots; they do not establish the contents of the current database or a live
+VIPS environment.
 
 - VIPS OpenAPI document (`vips-api-docs.json`, provided separately)
 - Supplied code-table response (provided separately)
@@ -46,9 +47,8 @@ jurisdictions, while `NA`, `NL`, `TS`, `UP`, and `VI` appear only in provinces.
 
 ### Proposed IRP cause translation
 
-These are strong candidates based on the [local IRP type seed](../python/prohibition_web_svc/migrations/versions/691dbc1c9a0b_add_irp_models.py#L80)
-and supplied `originalCauses.IRP` descriptions; confirm with VIPS before
-implementation.
+These mappings use the [local IRP type seed](../python/prohibition_web_svc/migrations/versions/691dbc1c9a0b_add_irp_models.py#L80)
+and supplied `originalCauses.IRP` descriptions.
 
 | Local `irp_prohibition_type` | VIPS `originalCauseCd` |
 | --- | --- |
@@ -201,10 +201,10 @@ nested registration, address and licence field.
 | `prohibition` | Required object | Populate fields below. |
 | `registration` | Required object | Driver registration; see shared table below. |
 | `prohibition.driverLicenceSeized` | Required | `IRPForm.driver_licence_seized`: explicitly validate `YES`/`NO` and convert to boolean. |
-| `prohibition.effectiveDt` | Required | No unambiguous source; confirm business rule.<br><br><br>Check with Darrel. |
-| `prohibition.noticeServedDt` | Required | Candidate `Event.confirmation_of_service_date`. |
+| `prohibition.effectiveDt` | Required temporarily | Not used by VIPS; send the current Pacific date until the API removes this field. |
+| `prohibition.noticeServedDt` | Required | `Event.confirmation_of_service_date`, converted from UTC to Pacific date. |
 | `prohibition.noticeTypeCd` | Required | `IRP`. |
-| `prohibition.originalCauseCd` | Required | `IRPForm.irp_prohibition_type` to IRP cause cross-reference; confirm mappings with VIPS. |
+| `prohibition.originalCauseCd` | Required | `IRPForm.irp_prohibition_type` to IRP cause cross-reference. |
 | `prohibition.policeDetachmentId` | Required | Agency to cross-reference to VIPS integer ID. |
 | `prohibition.prohibitionNoticeNo` | Required | `IRPForm.irp_number`. |
 | `prohibition.cityNm` | Optional | Resolve `Event.offence_city` to a city name. |
@@ -251,20 +251,22 @@ Required and conditional fields appear first.
 
 ## Integration considerations and open decisions
 
-- Confirm IRP effective and service date semantics, check-digit handling,
-  agency selection, and how to handle missing required values.
-- The legacy VI mapper removes the final notice-number character; the form
-  validator identifies it as a check digit. The new specification requires the
-  full number including prefix and leading zeroes, but does not explicitly
-  settle check-digit treatment.
+- Both notice numbers are sent in full, including the check digit.
 - Both endpoints require JSON and OAuth2 client-credentials bearer
   authentication; successful creation returns `201`. Notice numbers are
   nonblank and at most 12 characters. Consult `GET /codetables` for active
   prefixes, causes, roles and detachment IDs.
-- The current [VIPS workflow](../python/form_handler/actions_vips.py)
-  sends email; the old direct VI API path is disabled in
-  [business.py](../python/form_handler/business.py).
-  Its [client](../python/form_handler/vips_service.py)
-  uses Basic authentication, expects `200`, and uses a different payload shape.
-- A timed-out write may already have committed; the API warns against blindly
-  retrying. A `409` indicates an existing notice and points to the GET endpoint.
+- The [VIPS workflow](../python/form_handler/actions_vips.py) retains email in
+  `send_to_vips_actions` and processes the `VIPS API` submission event with
+  `send_to_vips_api_actions`. Existing
+  submissions without that event are not sent retroactively.
+- Configure `VIPS_API_ROOT_URL`, `VIPS_TOKEN_URL`, `VIPS_CLIENT_ID` and
+  `VIPS_CLIENT_SECRET` for OAuth2 client credentials. Missing required data or
+  cross-references fail the API event; missing optional mappings are logged and
+  omitted from the request.
+- Each VIPS API submission attempt sends a UUID in `X-Correlation-ID` and logs
+  the same value as `request_id` in Splunk. A successful response's
+  `impoundmentId`, when present, is also included in the Splunk event.
+- Failed requests are retried; a `409` is treated as success because the notice
+  already exists. Review the existing VIPS record if a duplicate notice could
+  have originated from another submission.
