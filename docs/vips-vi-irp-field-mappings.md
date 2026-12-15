@@ -233,7 +233,7 @@ Required and conditional fields appear first.
 | `secondGivenNm` | Optional individually | No distinct model field identified. | No distinct model field identified; do not assume how a combined given name should be split. |
 | `thirdGivenNm` | Optional | No distinct model field identified. | No distinct model field identified; do not assume how a combined given name should be split. |
 | `surnameNm` | Optional individually | `Event.driver_last_name` \| <br>`Event.regist_owner_last_name`. | `Event.driver_last_name`. |
-| `organizationNm` | Optional individually | `Event.corporation_name` when applicable. | No source identified. |
+| `organizationNm` | Optional individually | `Event.corporation_name` for a corporate owner; omit personal names. | No source identified. |
 | `icbcEnterpriseId` | Optional | No model field identified. | No model field identified. |
 | `licence` | Optional object | If driver, see fields below. | Driver licence fields below. |
 | `addresses[].additionalDeliveryLineTxt` | Optional | No source identified. | No source identified. |

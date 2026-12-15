@@ -116,7 +116,7 @@ def build_payload(session, event, form, user, agency):
             vehicle['vehicleStyleTxt'] = style.name
     registrations = [registration(session, event, 'DRVR')]
     driver_is_owner = str(form.get('driver_is_regist_owner') or '').upper() in ('YES', 'TRUE', '1')
-    if not driver_is_owner and (event.get('regist_owner_first_name') or
+    if not driver_is_owner and (event.get('owned_by_corp') or event.get('regist_owner_first_name') or
                                 event.get('regist_owner_last_name') or event.get('corporation_name')):
         registrations.append(registration(session, event, 'REGOWN'))
     return {'impoundment': impoundment, 'registrations': registrations, 'vehicle': vehicle}

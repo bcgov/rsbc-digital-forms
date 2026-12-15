@@ -79,14 +79,15 @@ def registration(session, event, role):
     owner = role == 'REGOWN'
     prefix = 'regist_owner_' if owner else 'driver_'
     result = {'registrationRoleCd': role, 'addresses': []}
-    for source, target in [('first_name' if owner else 'given_name', 'firstGivenNm'),
-                           ('last_name', 'surnameNm')]:
-        if event.get(prefix + source):
-            result[target] = event[prefix + source]
-    if owner and event.get('owned_by_corp') and event.get('corporation_name'):
-        result['organizationNm'] = event['corporation_name']
-    if not any(result.get(key) for key in ('firstGivenNm', 'surnameNm', 'organizationNm')):
-        raise VipsMappingError(f'{role} registration requires a name')
+    if owner and event.get('owned_by_corp'):
+        result['organizationNm'] = required(event.get('corporation_name'), 'corporation name')
+    else:
+        for source, target in [('first_name' if owner else 'given_name', 'firstGivenNm'),
+                               ('last_name', 'surnameNm')]:
+            if event.get(prefix + source) and event[prefix + source].strip():
+                result[target] = event[prefix + source]
+        if not any(result.get(key) for key in ('firstGivenNm', 'surnameNm')):
+            raise VipsMappingError(f'{role} registration requires a name')
     address = {'registrationAddressTypeCd': 'BUSI' if owner and event.get('owned_by_corp') else 'RES'}
     for source, target in [('address', 'addressFirstLineTxt'), ('city', 'cityNm'),
                            ('postal', 'postalCodeTxt')]:

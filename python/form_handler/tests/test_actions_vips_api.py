@@ -60,6 +60,48 @@ def test_vi_payload_maps_required_fields_and_preserves_notice(data):
     assert result['registrations'][0]['addresses'][0]['countryNm'] == 'CAN'
 
 
+def test_vi_corporate_owner_omits_personal_names(data):
+    session, event, user, agency = data
+    event.update(owned_by_corp=True, corporation_name='ACME LTD',
+                 regist_owner_first_name='JANE', regist_owner_last_name='SMITH',
+                 regist_owner_address='5 MAIN ST')
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True, 'driver_is_regist_owner': 'NO',
+    }, user, agency)
+    driver, owner = result['registrations']
+    assert driver['firstGivenNm'] == 'JANE'
+    assert owner['registrationRoleCd'] == 'REGOWN'
+    assert owner['organizationNm'] == 'ACME LTD'
+    assert not {'firstGivenNm', 'secondGivenNm', 'thirdGivenNm', 'surnameNm'} & owner.keys()
+    assert owner['addresses'][0]['registrationAddressTypeCd'] == 'BUSI'
+
+
+@pytest.mark.parametrize('name', [None, '', '   '])
+def test_vi_corporate_owner_requires_organization_name(data, name):
+    session, event, user, agency = data
+    event.update(owned_by_corp=True, corporation_name=name, regist_owner_first_name='JANE')
+    with pytest.raises(VipsMappingError, match='corporation name'):
+        actions_vips_vi.build_payload(session, event, {
+            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'excessive_speed': True, 'driver_is_regist_owner': 'NO',
+        }, user, agency)
+
+
+def test_vi_individual_owner_omits_organization_name(data):
+    session, event, user, agency = data
+    event.update(owned_by_corp=False, corporation_name='STALE CORP',
+                 regist_owner_first_name='JOHN', regist_owner_last_name='SMITH')
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True, 'driver_is_regist_owner': 'NO',
+    }, user, agency)
+    owner = result['registrations'][1]
+    assert owner['firstGivenNm'] == 'JOHN'
+    assert owner['surnameNm'] == 'SMITH'
+    assert 'organizationNm' not in owner
+
+
 @pytest.mark.parametrize('stored,expected', [
     ('{BLK}', 'Black'),
     ('{BLK,BLU}', 'Black, Blue'),
