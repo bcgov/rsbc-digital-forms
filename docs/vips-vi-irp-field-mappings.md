@@ -251,7 +251,7 @@ Required and conditional fields appear first.
 ## Integration considerations and open decisions
 
 - Both notice numbers are sent in full, including the check digit.
-- Both endpoints require JSON and OAuth2 client-credentials bearer
+- Both notice endpoints require JSON and OAuth2 client-credentials bearer
   authentication; successful creation returns `201`. Notice numbers are
   nonblank and at most 12 characters. Consult `GET /codetables` for active
   prefixes, causes, roles and detachment IDs.
@@ -263,10 +263,23 @@ Required and conditional fields appear first.
   `VIPS_CLIENT_SECRET` for OAuth2 client credentials. Missing required data or
   cross-references fail the API event; missing optional mappings are logged and
   omitted from the request.
-- Each VIPS API submission attempt sends a UUID in `X-Correlation-ID` and logs
-  the same value as `request_id` in Splunk. A successful response's
-  `impoundmentId` for VI or `prohibitionId` for IRP, when present, is also
-  included in the Splunk event.
-- Failed requests are retried; a `409` is treated as success because the notice
-  already exists. Review the existing VIPS record if a duplicate notice could
-  have originated from another submission.
+- After the notice is created, the handler uploads the stored PDF using OAuth2
+  and multipart form data. VI uses `POST /impoundments/{noticeNo}/documents`
+  with `documentTypeCd=MV2721`; IRP uses
+  `POST /prohibitions/{noticeNo}/documents` with `documentTypeCd=MV2723`.
+  The full form number is `noticeNo`. The file must be nonempty and no larger
+  than 10 MiB. The event is marked sent only after the upload returns `201`;
+  previously sent events are not backfilled.
+- Notice and document requests each send a separate UUID in `X-Correlation-ID`
+  and log it as `request_id` in separate Splunk events. A successful notice
+  response's `impoundmentId` for VI or `prohibitionId` for IRP, and a document
+  response's `documentId`, are logged when present.
+- Failed requests are retried; a `409` from notice creation is treated as
+  success because the notice already exists, but a document upload must return
+  `201`. Review the existing VIPS record if a duplicate notice could have
+  originated from another submission. Automatic retries can create duplicate
+  documents if an upload succeeds but its response is lost, or if processing
+  fails after upload and before the event is marked sent.
+- Notice and document failures record the error with its correlation ID and
+  put the event on hold for retry. The hold action also records an event-on-hold
+  error; for VI it changes the event status to `retrying` until the API succeeds.

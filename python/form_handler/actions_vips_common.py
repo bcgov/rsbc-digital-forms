@@ -128,7 +128,7 @@ def officer(user):
     return result
 
 
-def post_vips(endpoint, payload, correlation_id):
+def vips_auth_header():
     settings = (Config.VIPS_API_ROOT_URL, Config.VIPS_TOKEN_URL,
                 Config.VIPS_CLIENT_ID, Config.VIPS_CLIENT_SECRET)
     if not all(settings):
@@ -141,13 +141,34 @@ def post_vips(endpoint, payload, correlation_id):
     if not isinstance(token_data, dict):
         raise VipsMappingError('Invalid VIPS token response')
     token = required(token_data.get('access_token'), 'VIPS access token')
+    return {'Authorization': f'Bearer {token}'}
+
+
+def post_vips(endpoint, payload, correlation_id):
+    headers = vips_auth_header()
+    headers['X-Correlation-ID'] = correlation_id
     logging.debug('sending request to VIPS endpoint %s with correlation ID %s', endpoint, correlation_id)
     logging.verbose('VIPS payload: %s', payload)
     response = requests.post(
         f'{Config.VIPS_API_ROOT_URL.rstrip("/")}/{endpoint}', json=payload,
-        headers={'Authorization': f'Bearer {token}', 'X-Correlation-ID': correlation_id}, timeout=60)
+        headers=headers, timeout=60)
     if response.status_code == 409:
         logging.warning('VIPS returned 409 for %s; treating existing notice as success', endpoint)
     elif response.status_code != 201:
         raise requests.HTTPError(f'VIPS {endpoint} returned HTTP {response.status_code}', response=response)
+    return response
+
+
+def post_vips_document(endpoint, pdf, document_type, correlation_id):
+    headers = vips_auth_header()
+    headers['X-Correlation-ID'] = correlation_id
+    logging.debug('sending VIPS document to %s with correlation ID %s', endpoint, correlation_id)
+    response = requests.post(
+        f'{Config.VIPS_API_ROOT_URL.rstrip("/")}/{endpoint}',
+        data={'documentTypeCd': document_type},
+        files={'file': ('notice.pdf', pdf, 'application/pdf')},
+        headers=headers, timeout=60)
+    if response.status_code != 201:
+        raise requests.HTTPError(
+            f'VIPS document upload returned HTTP {response.status_code}', response=response)
     return response

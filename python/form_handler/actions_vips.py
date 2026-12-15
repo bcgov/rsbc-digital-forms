@@ -1,14 +1,19 @@
+import base64
+import binascii
 import logging
 import uuid
+from urllib.parse import quote
 
 import requests
 from sqlalchemy.exc import SQLAlchemyError
 
 from python.common import splunk
+from python.common.enums import ErrorCode
+from python.common.models.event import Event
 from python.common.models.submission_event import SubmissionEvent
 from python.form_handler import actions, rsi_email
 from python.form_handler import actions_vips_irp, actions_vips_vi
-from python.form_handler.actions_vips_common import VipsMappingError, post_vips
+from python.form_handler.actions_vips_common import VipsMappingError, post_vips, post_vips_document, required
 
 VIPS = 'VIPS'
 VIPS_API = 'VIPS API'
@@ -46,10 +51,6 @@ def set_api_sent(**args):
     return set_api_status('sent', args)
 
 
-def set_api_retrying(**args):
-    return set_api_status('retrying', args)
-
-
 def set_api_error(**args):
     return set_api_status('error', args)
 
@@ -57,6 +58,11 @@ def set_api_error(**args):
 def set_api_status(status, args):
     try:
         with args['app'].app_context():
+            if status == 'sent' and args['event_type'] == 'vi':
+                event = args['db'].session.query(Event).filter(
+                    Event.event_id == args['message']['event_id']).one()
+                if event.vi_sent_status == 'retrying':
+                    event.vi_sent_status = 'sent'
             actions._update_submission_event_status(args['db'], args['submission_event_id'], status)
             args['db'].session.commit()
     except SQLAlchemyError:
@@ -87,6 +93,13 @@ def send_api_payload(**args):
     except (requests.RequestException, VipsMappingError, ValueError) as exc:
         logging.error('VIPS API submission failed for event %s, request %s: %s',
                       args['message'].get('event_id'), args['request_id'], exc)
+        args['error'] = {
+            'error_code': ErrorCode.E08,
+            'error_details': f'VIPS API submission failed (request {args["request_id"]}): {exc}',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+            'func': send_api_payload,
+        }
         args['splunk_data'] = {
             'event': 'VIPS API submission failed',
             'event_id': args['message'].get('event_id'),
@@ -107,6 +120,54 @@ def send_api_payload(**args):
             id_field = {'vi': 'impoundmentId', 'irp': 'prohibitionId'}[args['event_type']]
             if isinstance(response_data, dict) and response_data.get(id_field) is not None:
                 args['splunk_data'][id_field] = response_data[id_field]
+    return True, args
+
+
+def send_api_document(**args):
+    args['request_id'] = str(uuid.uuid4())
+    try:
+        endpoint, number_key, document_type = {
+            'vi': ('impoundments', 'VI_number', 'MV2721'),
+            'irp': ('prohibitions', 'irp_number', 'MV2723'),
+        }[args['event_type']]
+        number = required(args['form_data'].get(number_key), 'notice number', 12)
+        encoded_pdf = required(args.get('file_data'), 'PDF')
+        try:
+            pdf = base64.b64decode(encoded_pdf, validate=True)
+        except (binascii.Error, ValueError, TypeError) as exc:
+            raise VipsMappingError('Invalid base64 PDF') from exc
+        if not pdf or len(pdf) > 10 * 1024 * 1024:
+            raise VipsMappingError('PDF must be nonempty and no larger than 10 MiB')
+        response = post_vips_document(
+            f'{endpoint}/{quote(str(number), safe="")}/documents', pdf, document_type, args['request_id'])
+    except (requests.RequestException, VipsMappingError, ValueError) as exc:
+        logging.error('VIPS document upload failed for event %s, request %s: %s',
+                      args['message'].get('event_id'), args['request_id'], exc)
+        args['error'] = {
+            'error_code': ErrorCode.E08,
+            'error_details': f'VIPS document upload failed (request {args["request_id"]}): {exc}',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+            'func': send_api_document,
+        }
+        args['splunk_data'] = {
+            'event': 'VIPS document upload failed',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+        }
+        return False, args
+    args['splunk_data'] = {
+        'event': 'VIPS document uploaded',
+        'event_id': args['message'].get('event_id'),
+        'event_type': args['event_type'],
+    }
+    try:
+        response_data = response.json()
+    except ValueError:
+        logging.warning('VIPS document upload returned invalid JSON for request %s', args['request_id'])
+    else:
+        if isinstance(response_data, dict) and response_data.get('documentId') is not None:
+            args['splunk_data']['documentId'] = response_data['documentId']
     return True, args
 
 
@@ -140,11 +201,19 @@ def send_to_vips_api_actions() -> list:
         ]},
         {"try": send_api_payload, "event": VIPS_API, "fail": [
             {"try": actions.add_to_retry_queue, "fail": []},
-            {"try": set_api_retrying, "fail": []},
+            {"try": actions.record_event_error, "fail": []},
+            {"try": actions.update_event_status_hold, "fail": []},
             {"try": splunk.log_to_splunk, "fail": []},
         ]},
+        {"try": splunk.log_to_splunk, "event": VIPS_API, "fail": []},
+        {"try": send_api_document, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+            {"try": actions.record_event_error, "fail": []},
+            {"try": actions.update_event_status_hold, "fail": []},
+            {"try": splunk.log_to_splunk, "fail": []},
+        ]},
+        {"try": splunk.log_to_splunk, "event": VIPS_API, "fail": []},
         {"try": set_api_sent, "event": VIPS_API, "fail": [
             {"try": actions.add_to_retry_queue, "fail": []},
         ]},
-        {"try": splunk.log_to_splunk, "event": VIPS_API, "fail": []},
     ]
