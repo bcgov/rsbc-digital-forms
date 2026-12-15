@@ -17,6 +17,7 @@ from python.common.models.irp_cause_crossref import IRPCauseCrossRef
 from python.common.models.jurisdiction_crossref import JurisdictionCrossRef
 from python.common.models.province_crossref import ProvinceCrossRef
 from python.common.models.vehicle import Vehicle
+from python.common.models.vehicle_colour import VehicleColour
 from python.form_handler import actions_vips, actions_vips_common, actions_vips_irp, actions_vips_vi, business
 from python.form_handler.actions_vips_common import VipsMappingError
 from python.form_handler.helper import middle_logic
@@ -59,12 +60,63 @@ def test_vi_payload_maps_required_fields_and_preserves_notice(data):
     assert result['registrations'][0]['addresses'][0]['countryNm'] == 'CAN'
 
 
+@pytest.mark.parametrize('stored,expected', [
+    ('{BLK}', 'Black'),
+    ('{BLK,BLU}', 'Black, Blue'),
+    ('{ BLU, BLK }', 'Blue, Black'),
+    (['BLK', 'BLU'], 'Black, Blue'),
+    ('{}', None),
+    (None, None),
+])
+def test_vi_vehicle_colour_display_names(data, stored, expected):
+    references, event, user, agency = data
+    session = Mock()
+    session.get.side_effect = lambda model, key: (
+        {'BLK': VehicleColour(code='BLK', display_name='Black'),
+         'BLU': VehicleColour(code='BLU', display_name='Blue')}.get(key)
+        if model == VehicleColour else references.get(model, key)
+    )
+    event['vehicle_colour'] = stored
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True,
+    }, user, agency)
+    assert result['vehicle'].get('vehicleColourTxt') == expected
+
+
+def test_vi_missing_optional_colour_is_logged_and_omitted(data, caplog):
+    session, event, user, agency = data
+    event['vehicle_colour'] = '{UNKNOWN}'
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True,
+    }, user, agency)
+    assert 'vehicleColourTxt' not in result['vehicle']
+    assert 'No optional vehicle colour mapping for UNKNOWN' in caplog.text
+
+
+def test_vi_known_colour_is_kept_when_another_is_unmapped(data, caplog):
+    references, event, user, agency = data
+    session = Mock()
+    session.get.side_effect = lambda model, key: (
+        VehicleColour(code='BLK', display_name='Black') if key == 'BLK' else None
+    ) if model == VehicleColour else references.get(model, key)
+    event['vehicle_colour'] = '{BLK,UNKNOWN}'
+    result = actions_vips_vi.build_payload(session, event, {
+        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'excessive_speed': True,
+    }, user, agency)
+    assert result['vehicle']['vehicleColourTxt'] == 'Black'
+    assert 'No optional vehicle colour mapping for UNKNOWN' in caplog.text
+
+
 def test_irp_payload_uses_pacific_service_date_and_mapped_cause(data):
     session, event, user, agency = data
     result = actions_vips_irp.build_payload(session, event, {
         'irp_number': '219001234', 'driver_licence_seized': 'NO', 'irp_prohibition_type': 'BACFAIL',
     }, user, agency)
     prohibition = result['prohibition']
+    assert 'effectiveDt' not in prohibition
     assert prohibition['noticeServedDt'] == '2026-12-09'
     assert prohibition['driverLicenceSeized'] is False
     assert prohibition['originalCauseCd'] == 'IRP90FAIL'
@@ -173,13 +225,14 @@ def test_api_accepts_created_and_duplicate_only(monkeypatch, status, success):
     assert post.call_args.kwargs['headers']['X-Correlation-ID'] == 'correlation-123'
 
 
-@pytest.mark.parametrize('status,body,expected', [
-    (201, {'impoundmentId': 456}, 456),
-    (201, {'prohibitionId': 789}, None),
-    (201, {}, None),
-    (409, {'impoundmentId': 456}, None),
+@pytest.mark.parametrize('form_type,status,body,expected', [
+    ('vi', 201, {'impoundmentId': 456, 'prohibitionId': 789}, {'impoundmentId': 456}),
+    ('irp', 201, {'impoundmentId': 456, 'prohibitionId': 789}, {'prohibitionId': 789}),
+    ('irp', 201, {}, {}),
+    ('irp', 409, {'prohibitionId': 789}, {}),
+    ('vi', 409, {'impoundmentId': 456}, {}),
 ])
-def test_impoundment_id_logged_only_for_created_response(monkeypatch, status, body, expected):
+def test_created_response_id_in_splunk(monkeypatch, form_type, status, body, expected):
     config = actions_vips_common.Config
     for key in ('VIPS_API_ROOT_URL', 'VIPS_TOKEN_URL', 'VIPS_CLIENT_ID', 'VIPS_CLIENT_SECRET'):
         monkeypatch.setattr(config, key, 'test')
@@ -192,12 +245,12 @@ def test_impoundment_id_logged_only_for_created_response(monkeypatch, status, bo
     monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
 
     success, args = actions_vips.send_api_payload(
-        event_type='vi', message={'event_id': 1}, vips_api_payload={},
+        event_type=form_type, message={'event_id': 1}, vips_api_payload={},
         config=SimpleNamespace(OPENSHIFT_PLATE='test'))
     assert success
     actions_vips.splunk.log_to_splunk(**args)
     event = splunk_post.call_args.args[0]['event']
-    assert event.get('impoundmentId') == expected
+    assert {key: event[key] for key in ('impoundmentId', 'prohibitionId') if key in event} == expected
     assert event['request_id'] == args['request_id']
     if status == 409:
         response.json.assert_not_called()
@@ -230,19 +283,21 @@ def test_vips_api_pipeline_has_separate_destination():
 def test_vi_resolves_city_code_and_vehicle_make_model(data):
     _, event, user, agency = data
     engine = sa.create_engine('sqlite://')
-    for model in (AgencyCrossref, City, Vehicle, ImpoundReasonCodes, JurisdictionCrossRef, ProvinceCrossRef):
+    for model in (AgencyCrossref, City, Vehicle, VehicleColour, ImpoundReasonCodes, JurisdictionCrossRef, ProvinceCrossRef):
         model.__table__.create(engine)
     with Session(engine) as session:
         session.add_all([
             AgencyCrossref(agency_id=1, agency_name='Agency', vips_policedetachments_agency_id='123'),
             City(id=1, objectCd='VCTA', objectDsc='VICTORIA'),
             Vehicle(id=1, mk='FORD', md='MUST', search='FORD MUSTANG'),
+            VehicleColour(code='BLK', display_name='BLACK'),
+            VehicleColour(code='BLU', display_name='BLUE'),
             ImpoundReasonCodes(df_unique_code='EXSPEED', vips_value_cd='EXSPEED'),
             JurisdictionCrossRef(jurisdiction_code='CA_BC', vips_jurisdictions_objectCd='BC'),
             ProvinceCrossRef(province_code='CA_BC', vips_province_code='BC', vips_country_code='CAN'),
         ])
         session.flush()
-        event.update(offence_city='VCTA', vehicle_mk_md='FORD-MUST')
+        event.update(offence_city='VCTA', vehicle_mk_md='FORD-MUST', vehicle_colour='{BLK,BLU}')
         result = actions_vips_vi.build_payload(session, event, {
             'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
             'excessive_speed': True, 'driver_is_regist_owner': 'YES',
@@ -250,6 +305,7 @@ def test_vi_resolves_city_code_and_vehicle_make_model(data):
         assert result['impoundment']['seizureLocationTxt'] == 'VICTORIA'
         assert result['vehicle']['vehicleMakeTxt'] == 'FORD'
         assert result['vehicle']['vehicleModelTxt'] == 'MUST'
+        assert result['vehicle']['vehicleColourTxt'] == 'BLACK, BLUE'
 
 
 @pytest.mark.parametrize('api_status, expected_posts, expected_status',

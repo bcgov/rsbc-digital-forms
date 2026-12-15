@@ -1,9 +1,11 @@
 """Build VIPS impoundment requests from VI forms."""
+import csv
 import logging
 
 from python.common.models.impound_reason_codes import ImpoundReasonCodes
 from python.common.models.ilo_id_crossref import IloIdCrossRef
 from python.common.models.vehicle import Vehicle
+from python.common.models.vehicle_colour import VehicleColour
 from python.common.models.vehicle_style import VehicleStyle
 from python.form_handler.actions_vips_common import (
     VipsMappingError, city_name, date_value, detachment, jurisdiction, lookup,
@@ -11,7 +13,36 @@ from python.form_handler.actions_vips_common import (
 )
 
 
+def vehicle_colours(session, value):
+    if not value:
+        return None
+    if isinstance(value, str):
+        text = value.strip()
+        if text.startswith('{') and text.endswith('}'):
+            text = text[1:-1]
+        elif '{' in text or '}' in text:
+            raise VipsMappingError('Invalid vehicle colour codes')
+        codes = next(csv.reader([text], skipinitialspace=True))
+    elif isinstance(value, (list, tuple)):
+        codes = value
+    else:
+        raise VipsMappingError('Invalid vehicle colour codes')
+    names = []
+    for code in codes:
+        if not isinstance(code, str) or not code.strip():
+            if code == '' and len(codes) == 1:
+                continue
+            raise VipsMappingError('Invalid vehicle colour code')
+        colour = lookup(session, VehicleColour, code.strip(), 'vehicle colour', is_required=False)
+        if colour and colour.display_name:
+            names.append(colour.display_name)
+        elif colour:
+            logging.warning('No optional vehicle colour display name for %s', code)
+    return ', '.join(names) or None
+
+
 def build_payload(session, event, form, user, agency):
+    logging.verbose('Building VIPS impoundment payload for VI form')
     reasons = []
     for fields, code in [
         (('prohibited', 'suspended'), 'IDEPPROHIB'),
@@ -54,10 +85,13 @@ def build_payload(session, event, form, user, agency):
     vehicle = {'registrationNo': required(event.get('vehicle_registration_no'), 'vehicle registration number', 15)}
     for source, target in [
         ('vehicle_plate_no', 'licencePlateNo'), ('vehicle_vin_no', 'vehicleIdentificationNo'),
-        ('vehicle_colour', 'vehicleColourTxt'), ('vehicle_type', 'vehicleTypeCd'),
+        ('vehicle_type', 'vehicleTypeCd'),
     ]:
         if event.get(source) is not None:
             vehicle[target] = str(event[source])
+    colours = vehicle_colours(session, event.get('vehicle_colour'))
+    if colours:
+        vehicle['vehicleColourTxt'] = colours
     if event.get('vehicle_jurisdiction'):
         code = jurisdiction(session, event['vehicle_jurisdiction'])
         if code:

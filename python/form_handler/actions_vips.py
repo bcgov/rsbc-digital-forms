@@ -104,8 +104,9 @@ def send_api_payload(**args):
         except ValueError:
             logging.warning('VIPS API returned invalid JSON for request %s', args['request_id'])
         else:
-            if isinstance(response_data, dict) and response_data.get('impoundmentId') is not None:
-                args['splunk_data']['impoundmentId'] = response_data['impoundmentId']
+            id_field = {'vi': 'impoundmentId', 'irp': 'prohibitionId'}[args['event_type']]
+            if isinstance(response_data, dict) and response_data.get(id_field) is not None:
+                args['splunk_data'][id_field] = response_data[id_field]
     return True, args
 
 

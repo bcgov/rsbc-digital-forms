@@ -184,7 +184,7 @@ so a candidate source does not guarantee a valid value for every submission.
 | `vehicle.lpJurisdictionCd` | Optional | `Event.vehicle_jurisdiction` to jurisdiction cross-reference. |
 | `vehicle.manufacturedYy` | Optional | `Event.vehicle_year`; validate and convert to integer. |
 | `vehicle.nscJurisdictionTxt` | Optional | Candidate `Event.nsc_prov_state`; confirm expected representation. |
-| `vehicle.vehicleColourTxt` | Optional | `Event.vehicle_colour`; confirm stored representation. |
+| `vehicle.vehicleColourTxt` | Optional | Resolve `Event.vehicle_colour` codes through `vehicle_colour.display_name` and join the names with commas. Missing optional mappings are logged and omitted. |
 | `vehicle.vehicleIdentificationNo` | Optional | `Event.vehicle_vin_no`. |
 | `vehicle.vehicleMakeTxt` | Optional | `Event.vehicle_mk_md`-> `vehicle` table. |
 | `vehicle.vehicleModelTxt` | Optional | `Event.vehicle_mk_md`-> `vehicle` table. |
@@ -201,7 +201,6 @@ nested registration, address and licence field.
 | `prohibition` | Required object | Populate fields below. |
 | `registration` | Required object | Driver registration; see shared table below. |
 | `prohibition.driverLicenceSeized` | Required | `IRPForm.driver_licence_seized`: explicitly validate `YES`/`NO` and convert to boolean. |
-| `prohibition.effectiveDt` | Required temporarily | Not used by VIPS; send the current Pacific date until the API removes this field. |
 | `prohibition.noticeServedDt` | Required | `Event.confirmation_of_service_date`, converted from UTC to Pacific date. |
 | `prohibition.noticeTypeCd` | Required | `IRP`. |
 | `prohibition.originalCauseCd` | Required | `IRPForm.irp_prohibition_type` to IRP cause cross-reference. |
@@ -266,7 +265,8 @@ Required and conditional fields appear first.
   omitted from the request.
 - Each VIPS API submission attempt sends a UUID in `X-Correlation-ID` and logs
   the same value as `request_id` in Splunk. A successful response's
-  `impoundmentId`, when present, is also included in the Splunk event.
+  `impoundmentId` for VI or `prohibitionId` for IRP, when present, is also
+  included in the Splunk event.
 - Failed requests are retried; a `409` is treated as success because the notice
   already exists. Review the existing VIPS record if a duplicate notice could
   have originated from another submission.

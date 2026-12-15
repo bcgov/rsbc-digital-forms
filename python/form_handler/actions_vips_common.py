@@ -140,6 +140,8 @@ def post_vips(endpoint, payload, correlation_id):
     if not isinstance(token_data, dict):
         raise VipsMappingError('Invalid VIPS token response')
     token = required(token_data.get('access_token'), 'VIPS access token')
+    logging.debug('sending request to VIPS endpoint %s with correlation ID %s', endpoint, correlation_id)
+    logging.verbose('VIPS payload: %s', payload)
     response = requests.post(
         f'{Config.VIPS_API_ROOT_URL.rstrip("/")}/{endpoint}', json=payload,
         headers={'Authorization': f'Bearer {token}', 'X-Correlation-ID': correlation_id}, timeout=60)
