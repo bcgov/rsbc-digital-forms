@@ -81,6 +81,13 @@ def prepare_api_payload(**args):
     except (VipsMappingError, SQLAlchemyError) as exc:
         logging.error('Cannot prepare VIPS API submission for event %s: %s',
                       args['message'].get('event_id'), exc)
+        args['error'] = {
+            'error_code': ErrorCode.E11 if isinstance(exc, VipsMappingError) else ErrorCode.E12,
+            'error_details': f'Cannot prepare VIPS API submission: {exc}',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+            'func': prepare_api_payload,
+        }
         return False, args
     return True, args
 
@@ -94,7 +101,7 @@ def send_api_payload(**args):
         logging.error('VIPS API submission failed for event %s, request %s: %s',
                       args['message'].get('event_id'), args['request_id'], exc)
         args['error'] = {
-            'error_code': ErrorCode.E08,
+            'error_code': ErrorCode.E12,
             'error_details': f'VIPS API submission failed (request {args["request_id"]}): {exc}',
             'event_id': args['message'].get('event_id'),
             'event_type': args['event_type'],
@@ -125,6 +132,7 @@ def send_api_payload(**args):
 
 def send_api_document(**args):
     args['request_id'] = str(uuid.uuid4())
+    error_code = ErrorCode.E11
     try:
         endpoint, number_key, document_type = {
             'vi': ('impoundments', 'VI_number', 'MV2721'),
@@ -138,13 +146,14 @@ def send_api_document(**args):
             raise VipsMappingError('Invalid base64 PDF') from exc
         if not pdf or len(pdf) > 10 * 1024 * 1024:
             raise VipsMappingError('PDF must be nonempty and no larger than 10 MiB')
+        error_code = ErrorCode.E12
         response = post_vips_document(
             f'{endpoint}/{quote(str(number), safe="")}/documents', pdf, document_type, args['request_id'])
     except (requests.RequestException, VipsMappingError, ValueError) as exc:
         logging.error('VIPS document upload failed for event %s, request %s: %s',
                       args['message'].get('event_id'), args['request_id'], exc)
         args['error'] = {
-            'error_code': ErrorCode.E08,
+            'error_code': error_code,
             'error_details': f'VIPS document upload failed (request {args["request_id"]}): {exc}',
             'event_id': args['message'].get('event_id'),
             'event_type': args['event_type'],
@@ -196,6 +205,7 @@ def send_to_vips_api_actions() -> list:
             {"try": actions.add_to_retry_queue, "fail": []},
         ]},
         {"try": prepare_api_payload, "event": VIPS_API, "fail": [
+            {"try": actions.record_event_error, "fail": []},
             {"try": actions.add_to_persistent_failed_queue, "fail": []},
             {"try": set_api_error, "fail": []},
         ]},

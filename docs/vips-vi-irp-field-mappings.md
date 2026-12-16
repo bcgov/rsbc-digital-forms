@@ -283,3 +283,7 @@ Required and conditional fields appear first.
 - Notice and document failures record the error with its correlation ID and
   put the event on hold for retry. The hold action also records an event-on-hold
   error; for VI it changes the event status to `retrying` until the API succeeds.
+- Payload mapping and document validation failures use error code `E11`;
+  submission, upload, authentication and payload database failures use `E12`.
+  Payload preparation failures are recorded and sent to the persistent failed
+  queue; document validation and request failures retain the existing retry flow.

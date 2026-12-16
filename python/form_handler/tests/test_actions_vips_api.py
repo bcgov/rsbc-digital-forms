@@ -454,13 +454,52 @@ def test_pipeline_retries_timed_out_write(monkeypatch, event_type):
     document.assert_not_called()
     assert record.call_count == 2
     error = record.call_args_list[0].kwargs['error']
-    assert error['error_code'] == ErrorCode.E08
+    assert error['error_code'] == ErrorCode.E12
     assert error['event_id'] == 1 and error['event_type'] == event_type
     assert error['func'] is actions_vips.send_api_payload
     assert 'notice timed out' in error['error_details'] and request_id in error['error_details']
     assert record.call_args_list[1].kwargs['error']['error_code'] == ErrorCode.E06
     if event_type == 'vi':
         assert session.query.return_value.filter.return_value.one.return_value.vi_sent_status == 'retrying'
+
+
+@pytest.mark.parametrize('event_type,builder', [('vi', actions_vips_vi), ('irp', actions_vips_irp)])
+@pytest.mark.parametrize('exc,code', [
+    (VipsMappingError('missing mapping'), ErrorCode.E11),
+    (sa.exc.SQLAlchemyError('database unavailable'), ErrorCode.E12),
+])
+def test_pipeline_records_payload_preparation_failures(monkeypatch, event_type, builder, exc, code):
+    session = Mock()
+    session.query.return_value.filter_by.return_value.one_or_none.return_value = SimpleNamespace(
+        submission_event_id=11, status='pending')
+    app = Mock()
+    app.app_context.return_value = nullcontext()
+    monkeypatch.setattr(builder, 'build_payload', Mock(side_effect=exc))
+    record = Mock(side_effect=lambda **args: (True, args))
+    record.__name__ = 'record_event_error'
+    monkeypatch.setattr(actions_vips.actions, 'record_event_error', record)
+    queue = Mock(side_effect=lambda **args: (True, args))
+    queue.__name__ = 'add_to_persistent_failed_queue'
+    monkeypatch.setattr(actions_vips.actions, 'add_to_persistent_failed_queue', queue)
+    posted = Mock()
+    monkeypatch.setattr(actions_vips, 'post_vips', posted)
+    changed = []
+    monkeypatch.setattr(actions_vips.actions, '_update_submission_event_status',
+                        lambda _db, event_id, status: changed.append((event_id, status)))
+
+    middle_logic(actions_vips.send_to_vips_api_actions(), app=app, db=SimpleNamespace(session=session),
+                 event_type=event_type, storage_ref={'form_ref_id': 3},
+                 message={'event_id': 1, 'event_type': event_type},
+                 event_data={}, form_data={}, user_data={}, agency_data={})
+
+    assert record.call_count == queue.call_count == 1
+    error = record.call_args.kwargs['error']
+    assert error['error_code'] == code
+    assert error['event_id'] == 1 and error['event_type'] == event_type
+    assert error['func'] is actions_vips.prepare_api_payload
+    assert str(exc) in error['error_details']
+    assert changed == [(11, 'processing'), (11, 'error')]
+    posted.assert_not_called()
 
 
 @pytest.mark.parametrize('form_type,number_key,number,endpoint,document_type', [
@@ -524,7 +563,7 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
     assert changed == [(11, 'processing'), (11, 'retrying')]
     assert record.call_count == 2
     error = record.call_args_list[0].kwargs['error']
-    assert error['error_code'] == ErrorCode.E08
+    assert error['error_code'] == ErrorCode.E12
     assert error['event_id'] == 1 and error['event_type'] == event_type
     assert error['func'] is actions_vips.send_api_document
     assert 'document timed out' in error['error_details']
@@ -545,7 +584,18 @@ def test_invalid_document_data_is_not_uploaded(monkeypatch, file_data):
         message={'event_id': 1})
     assert not success
     document.assert_not_called()
+    assert args['error']['error_code'] == ErrorCode.E11
     assert args['splunk_data']['event'] == 'VIPS document upload failed'
+
+
+def test_document_authentication_error_uses_api_error_code(monkeypatch):
+    monkeypatch.setattr(actions_vips, 'post_vips_document',
+                        Mock(side_effect=VipsMappingError('VIPS credentials missing')))
+    success, args = actions_vips.send_api_document(
+        event_type='irp', form_data={'irp_number': '21900123'}, file_data='JVBERi0=',
+        message={'event_id': 1})
+    assert not success
+    assert args['error']['error_code'] == ErrorCode.E12
 
 
 def test_malformed_document_response_does_not_repeat_successful_upload(monkeypatch):

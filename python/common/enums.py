@@ -86,6 +86,10 @@ class ErrorCode(BaseEnum):
                            "Contact DF application support for further investigation", False)
     E10 = ErrorCodeDetails("E10", "Invalid payload", ErrorCategory.DATA, ErrorSeverity.HIGH,
                            "Ensure the payload is correctly formatted and contains all required fields", True)
+    E11 = ErrorCodeDetails("E11", "VIPS mapping error", ErrorCategory.DATA, ErrorSeverity.HIGH,
+                           "Contact DF application support for further investigation", False)
+    E12 = ErrorCodeDetails("E12", "VIPS API error", ErrorCategory.SYSTEM, ErrorSeverity.HIGH,
+                           "Contact DF application support for further investigation", False)
     
     # Forms related error
     
