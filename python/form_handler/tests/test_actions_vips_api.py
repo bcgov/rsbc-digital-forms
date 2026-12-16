@@ -324,16 +324,25 @@ def test_vips_api_pipeline_has_separate_destination():
         assert email_index < api_index
 
 
-def test_vi_resolves_city_code_and_vehicle_make_model(data):
+@pytest.mark.parametrize('search,make,model', [
+    ('FERRARI - 512', 'FERRARI', '512'),
+    ('FERRARI', 'FERRARI', None),
+    (' - 512', None, '512'),
+    ('FERRARI - 512 - SPECIAL', 'FERRARI', '512 - SPECIAL'),
+    (None, None, None),
+    ('   ', None, None),
+    (' - ', None, None),
+])
+def test_vi_resolves_city_code_and_vehicle_make_model(data, search, make, model):
     _, event, user, agency = data
     engine = sa.create_engine('sqlite://')
-    for model in (AgencyCrossref, City, Vehicle, VehicleColour, ImpoundReasonCodes, JurisdictionCrossRef, ProvinceCrossRef):
-        model.__table__.create(engine)
+    for table_model in (AgencyCrossref, City, Vehicle, VehicleColour, ImpoundReasonCodes, JurisdictionCrossRef, ProvinceCrossRef):
+        table_model.__table__.create(engine)
     with Session(engine) as session:
         session.add_all([
             AgencyCrossref(agency_id=1, agency_name='Agency', vips_policedetachments_agency_id='123'),
             City(id=1, objectCd='VCTA', objectDsc='VICTORIA'),
-            Vehicle(id=1, mk='FORD', md='MUST', search='FORD MUSTANG'),
+            Vehicle(id=1, mk='FORD', md='MUST', search=search),
             VehicleColour(code='BLK', display_name='BLACK'),
             VehicleColour(code='BLU', display_name='BLUE'),
             ImpoundReasonCodes(df_unique_code='EXSPEED', vips_value_cd='EXSPEED'),
@@ -347,8 +356,8 @@ def test_vi_resolves_city_code_and_vehicle_make_model(data):
             'excessive_speed': True, 'driver_is_regist_owner': 'YES',
         }, user, agency)
         assert result['impoundment']['seizureLocationTxt'] == 'VICTORIA'
-        assert result['vehicle']['vehicleMakeTxt'] == 'FORD'
-        assert result['vehicle']['vehicleModelTxt'] == 'MUST'
+        assert result['vehicle'].get('vehicleMakeTxt') == make
+        assert result['vehicle'].get('vehicleModelTxt') == model
         assert result['vehicle']['vehicleColourTxt'] == 'BLACK, BLUE'
 
 

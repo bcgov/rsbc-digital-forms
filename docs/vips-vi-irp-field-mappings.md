@@ -186,8 +186,8 @@ so a candidate source does not guarantee a valid value for every submission.
 | `vehicle.nscJurisdictionTxt` | Optional | Candidate `Event.nsc_prov_state`; confirm expected representation. |
 | `vehicle.vehicleColourTxt` | Optional | Resolve `Event.vehicle_colour` codes through `vehicle_colour.display_name` and join the names with commas. Missing optional mappings are logged and omitted. |
 | `vehicle.vehicleIdentificationNo` | Optional | `Event.vehicle_vin_no`. |
-| `vehicle.vehicleMakeTxt` | Optional | `Event.vehicle_mk_md`-> `vehicle` table. |
-| `vehicle.vehicleModelTxt` | Optional | `Event.vehicle_mk_md`-> `vehicle` table. |
+| `vehicle.vehicleMakeTxt` | Optional | Look up `Event.vehicle_mk_md` in `vehicle` and take the part of `search` before ` - `; if no separator exists, use the whole value. |
+| `vehicle.vehicleModelTxt` | Optional | Take the part of `vehicle.search` after the first ` - `, including when the make is empty. |
 | `vehicle.vehicleStyleTxt` | Optional | `Event.vehicle_style`-> `vehicle_style` table. |
 | `vehicle.vehicleTypeCd` | Optional | `Event.vehicle_type` |
 

@@ -106,10 +106,15 @@ def build_payload(session, event, form, user, agency):
             (Vehicle.mk + '-' + Vehicle.md) == event['vehicle_mk_md']).first()
         if make_model is None:
             logging.warning('No optional vehicle make/model mapping for %s', event['vehicle_mk_md'])
-        if make_model and make_model.mk:
-            vehicle['vehicleMakeTxt'] = make_model.mk
-        if make_model and make_model.md:
-            vehicle['vehicleModelTxt'] = make_model.md
+        else:
+            make, _, model = (make_model.search or '').partition(' - ')
+            make, model = make.strip(), model.strip()
+            if make:
+                vehicle['vehicleMakeTxt'] = make
+            if model:
+                vehicle['vehicleModelTxt'] = model
+            if not make and not model:
+                logging.warning('No optional vehicle make/model description for %s', event['vehicle_mk_md'])
     if event.get('vehicle_style'):
         style = lookup(session, VehicleStyle, event['vehicle_style'], 'vehicle style', is_required=False)
         if style and style.name:
