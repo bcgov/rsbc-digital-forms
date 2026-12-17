@@ -18,7 +18,7 @@ Flask-Caching
 SQLAlchemy>=2.1.10,<2.2
 flask-swagger-ui
 gunicorn==26.2.0
-holidays==0.106
+holidays==0.110
 idna==3.20
 iso8601==2.1.0
 itsdangerous==2.2.0
