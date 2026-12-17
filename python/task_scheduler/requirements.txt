@@ -6,6 +6,6 @@ werkzeug==3.1.9
 Flask-Migrate==4.1.0
 python-json-logger==4.2.0
 SQLAlchemy>=2.1.10,<2.2
-psycopg[binary]>=3,<4
+psycopg[binary]>=3.3.10,<4
 cryptography==51.0.1
 gunicorn==27.0.1
