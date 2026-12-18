@@ -52,10 +52,10 @@ def data():
 def test_vi_payload_maps_required_fields_and_preserves_notice(data):
     session, event, user, agency = data
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True, 'driver_is_regist_owner': 'YES',
     }, user, agency)
-    assert result['impoundment']['impoundmentNoticeNo'] == '001234567'
+    assert result['impoundment']['impoundmentNoticeNo'] == '00900123'
     assert result['impoundment']['originalCauseCds'] == ['EXSPEED']
     assert result['impoundment']['policeDetachmentId'] == 123
     assert result['vehicle']['registrationNo'] == '12345'
@@ -68,7 +68,7 @@ def test_vi_corporate_owner_omits_personal_names(data):
                  regist_owner_first_name='JANE', regist_owner_last_name='SMITH',
                  regist_owner_address='5 MAIN ST')
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True, 'driver_is_regist_owner': 'NO',
     }, user, agency)
     driver, owner = result['registrations']
@@ -85,7 +85,7 @@ def test_vi_corporate_owner_requires_organization_name(data, name):
     event.update(owned_by_corp=True, corporation_name=name, regist_owner_first_name='JANE')
     with pytest.raises(VipsMappingError, match='corporation name'):
         actions_vips_vi.build_payload(session, event, {
-            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
             'excessive_speed': True, 'driver_is_regist_owner': 'NO',
         }, user, agency)
 
@@ -95,7 +95,7 @@ def test_vi_individual_owner_omits_organization_name(data):
     event.update(owned_by_corp=False, corporation_name='STALE CORP',
                  regist_owner_first_name='JOHN', regist_owner_last_name='SMITH')
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True, 'driver_is_regist_owner': 'NO',
     }, user, agency)
     owner = result['registrations'][1]
@@ -122,7 +122,7 @@ def test_vi_vehicle_colour_display_names(data, stored, expected):
     )
     event['vehicle_colour'] = stored
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True,
     }, user, agency)
     assert result['vehicle'].get('vehicleColourTxt') == expected
@@ -132,7 +132,7 @@ def test_vi_missing_optional_colour_is_logged_and_omitted(data, caplog):
     session, event, user, agency = data
     event['vehicle_colour'] = '{UNKNOWN}'
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True,
     }, user, agency)
     assert 'vehicleColourTxt' not in result['vehicle']
@@ -147,7 +147,7 @@ def test_vi_known_colour_is_kept_when_another_is_unmapped(data, caplog):
     ) if model == VehicleColour else references.get(model, key)
     event['vehicle_colour'] = '{BLK,UNKNOWN}'
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True,
     }, user, agency)
     assert result['vehicle']['vehicleColourTxt'] == 'Black'
@@ -164,7 +164,7 @@ def test_irp_payload_uses_pacific_service_date_and_mapped_cause(data):
     assert prohibition['noticeServedDt'] == '2026-12-09'
     assert prohibition['driverLicenceSeized'] is False
     assert prohibition['originalCauseCd'] == 'IRP90FAIL'
-    assert prohibition['prohibitionNoticeNo'] == '219001234'
+    assert prohibition['prohibitionNoticeNo'] == '21900123'
 
 
 def test_missing_required_data_fails_mapping(data):
@@ -176,6 +176,26 @@ def test_missing_required_data_fails_mapping(data):
         }, user, agency)
     with pytest.raises(VipsMappingError, match='impoundment reason'):
         actions_vips_vi.build_payload(session, event, {}, user, agency)
+
+
+@pytest.mark.parametrize('notice_number', ['12345678', '1234567890', '12AB56789', ' 09001234'])
+@pytest.mark.parametrize('form_type', ['vi', 'irp'])
+def test_notice_numbers_must_be_nine_digits(data, notice_number, form_type):
+    session, event, user, agency = data
+    if form_type == 'vi':
+        form = {
+            'VI_number': notice_number, 'date_of_impound': datetime(2026, 12, 9),
+            'excessive_speed': True,
+        }
+        build = actions_vips_vi.build_payload
+    else:
+        form = {
+            'irp_number': notice_number, 'driver_licence_seized': 'YES',
+            'irp_prohibition_type': 'BACFAIL',
+        }
+        build = actions_vips_irp.build_payload
+    with pytest.raises(VipsMappingError, match='exactly 9 digits'):
+        build(session, event, form, user, agency)
 
 
 def test_missing_required_cross_references_fail(data):
@@ -190,7 +210,7 @@ def test_missing_required_cross_references_fail(data):
         }, user, agency)
     with pytest.raises(VipsMappingError, match='impound reason'):
         actions_vips_vi.build_payload(session, event, {
-            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
             'street_racing': True,
         }, user, agency)
 
@@ -206,7 +226,7 @@ def test_missing_optional_cross_references_are_omitted(data, form_type, caplog):
                  vehicle_style='unknown', vehicle_mk_md='unknown')
     if form_type == 'vi':
         result = actions_vips_vi.build_payload(session, event, {
-            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
             'excessive_speed': True,
         }, user, agency)
         assert 'dlJurisdictionCd' not in result['impoundment']
@@ -242,7 +262,7 @@ def test_empty_optional_reference_values_are_omitted(data):
     session.get.side_effect = get
     event['impound_lot_operator'] = 1
     result = actions_vips_vi.build_payload(session, event, {
-        'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+        'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
         'excessive_speed': True,
     }, user, agency)
     assert 'impoundLotOperatorId' not in result['impoundment']
@@ -322,7 +342,7 @@ def test_vips_http_failures_log_response_body(monkeypatch, caplog, service):
     else:
         monkeypatch.setattr(actions_vips, 'post_vips_document', Mock(side_effect=error))
         success, _ = actions_vips.send_api_document(
-            event_type='vi', form_data={'VI_number': '00123'}, file_data='JVBERi0=',
+            event_type='vi', form_data={'VI_number': '009001234'}, file_data='JVBERi0=',
             message={'event_id': 1})
     assert not success
     assert 'VIPS rejected the submitted field' in caplog.text
@@ -338,7 +358,7 @@ def test_vips_transport_failures_without_response_do_not_log_response_body(monke
     else:
         monkeypatch.setattr(actions_vips, 'post_vips_document', Mock(side_effect=error))
         success, _ = actions_vips.send_api_document(
-            event_type='vi', form_data={'VI_number': '00123'}, file_data='JVBERi0=',
+            event_type='vi', form_data={'VI_number': '009001234'}, file_data='JVBERi0=',
             message={'event_id': 1})
     assert not success
     assert 'response body' not in caplog.text
@@ -386,7 +406,7 @@ def test_vi_resolves_city_code_and_vehicle_make_model(data, search, make, model)
         session.flush()
         event.update(offence_city='VCTA', vehicle_mk_md='FORD-MUST', vehicle_colour='{BLK,BLU}')
         result = actions_vips_vi.build_payload(session, event, {
-            'VI_number': '001234567', 'date_of_impound': datetime(2026, 12, 9),
+            'VI_number': '009001234', 'date_of_impound': datetime(2026, 12, 9),
             'excessive_speed': True, 'driver_is_regist_owner': 'YES',
         }, user, agency)
         assert result['impoundment']['seizureLocationTxt'] == 'VICTORIA'
@@ -427,7 +447,8 @@ def test_pipeline_sends_api_once_and_keeps_email_separate(
                  app=app, db=db, event_type=event_type,
                  config=SimpleNamespace(OPENSHIFT_PLATE='test'),
                  storage_ref={'form_ref_id': 3}, message={'event_id': 1},
-                 event_data={}, form_data={number_key: '00123'}, file_data='JVBERi0=',
+                 event_data={}, form_data={number_key: '009001234' if event_type == 'vi' else '219001234'},
+                 file_data='JVBERi0=',
                  user_data={}, agency_data={})
     assert posted.call_count == expected_posts
     assert document.call_count == expected_posts
@@ -537,8 +558,8 @@ def test_pipeline_records_payload_preparation_failures(monkeypatch, event_type, 
 
 
 @pytest.mark.parametrize('form_type,number_key,number,endpoint,document_type', [
-    ('vi', 'VI_number', '00900/123', 'impoundments/00900%2F123/documents', 'MV2721'),
-    ('irp', 'irp_number', '21900123', 'prohibitions/21900123/documents', 'MV2723'),
+    ('vi', 'VI_number', '009001234', 'impoundments/00900123/documents', 'MV2721'),
+    ('irp', 'irp_number', '219001234', 'prohibitions/21900123/documents', 'MV2723'),
 ])
 def test_upload_document_uses_multipart_and_full_notice_number(
         monkeypatch, form_type, number_key, number, endpoint, document_type):
@@ -591,7 +612,8 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
 
     middle_logic(actions_vips.send_to_vips_api_actions(), app=app, db=db, event_type=event_type,
                  config=SimpleNamespace(OPENSHIFT_PLATE='test'), storage_ref={'form_ref_id': 3},
-                 message={'event_id': 1, 'event_type': event_type}, event_data={}, form_data={number_key: '00900123'},
+                 message={'event_id': 1, 'event_type': event_type}, event_data={},
+                 form_data={number_key: '009001234' if event_type == 'vi' else '219001234'},
                  file_data='JVBERi0=', user_data={}, agency_data={})
     assert notice.call_count == document.call_count == retry.call_count == 1
     assert changed == [(11, 'processing'), (11, 'retrying')]
@@ -608,13 +630,13 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
 
 
 @pytest.mark.parametrize('file_data', [
-    None, '', 'invalid!', base64.b64encode(b'a' * (10 * 1024 * 1024 + 1)).decode(),
+    None, '', 'invalid!', base64.b64encode(b'a' * (3 * 1024 * 1024 + 1)).decode(),
 ])
 def test_invalid_document_data_is_not_uploaded(monkeypatch, file_data):
     document = Mock()
     monkeypatch.setattr(actions_vips, 'post_vips_document', document)
     success, args = actions_vips.send_api_document(
-        event_type='irp', form_data={'irp_number': '21900123'}, file_data=file_data,
+        event_type='irp', form_data={'irp_number': '219001234'}, file_data=file_data,
         message={'event_id': 1})
     assert not success
     document.assert_not_called()
@@ -626,10 +648,21 @@ def test_document_authentication_error_uses_api_error_code(monkeypatch):
     monkeypatch.setattr(actions_vips, 'post_vips_document',
                         Mock(side_effect=VipsMappingError('VIPS credentials missing')))
     success, args = actions_vips.send_api_document(
-        event_type='irp', form_data={'irp_number': '21900123'}, file_data='JVBERi0=',
+        event_type='irp', form_data={'irp_number': '219001234'}, file_data='JVBERi0=',
         message={'event_id': 1})
     assert not success
     assert args['error']['error_code'] == ErrorCode.E12
+
+
+def test_document_upload_rejects_invalid_notice_number(monkeypatch):
+    document = Mock()
+    monkeypatch.setattr(actions_vips, 'post_vips_document', document)
+    success, args = actions_vips.send_api_document(
+        event_type='vi', form_data={'VI_number': '1234567'}, file_data='JVBERi0=',
+        message={'event_id': 1})
+    assert not success
+    assert args['error']['error_code'] == ErrorCode.E11
+    document.assert_not_called()
 
 
 def test_malformed_document_response_does_not_repeat_successful_upload(monkeypatch):
@@ -638,7 +671,7 @@ def test_malformed_document_response_does_not_repeat_successful_upload(monkeypat
     document = Mock(return_value=response)
     monkeypatch.setattr(actions_vips, 'post_vips_document', document)
     success, args = actions_vips.send_api_document(
-        event_type='irp', form_data={'irp_number': '21900123'}, file_data='JVBERi0=',
+        event_type='irp', form_data={'irp_number': '219001234'}, file_data='JVBERi0=',
         message={'event_id': 1})
     assert success
     assert document.call_count == 1
@@ -649,9 +682,9 @@ def test_malformed_document_response_does_not_repeat_successful_upload(monkeypat
 def test_document_accepts_maximum_size(monkeypatch):
     document = Mock(return_value=Mock(json=Mock(return_value={})))
     monkeypatch.setattr(actions_vips, 'post_vips_document', document)
-    pdf = b'a' * (10 * 1024 * 1024)
+    pdf = b'a' * (3 * 1024 * 1024)
     success, _ = actions_vips.send_api_document(
-        event_type='vi', form_data={'VI_number': '00123'},
+        event_type='vi', form_data={'VI_number': '009001234'},
         file_data=base64.b64encode(pdf).decode(), message={'event_id': 1})
     assert success
     assert document.call_args.args[1] == pdf

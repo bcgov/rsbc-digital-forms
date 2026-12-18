@@ -9,7 +9,7 @@ from python.common.models.vehicle_colour import VehicleColour
 from python.common.models.vehicle_style import VehicleStyle
 from python.form_handler.actions_vips_common import (
     VipsMappingError, city_name, date_value, detachment, jurisdiction, lookup,
-    officer, registration, required,
+    notice_number, officer, registration, required,
 )
 
 
@@ -60,7 +60,7 @@ def build_payload(session, event, form, user, agency):
                       'VIPS impoundment cause') for reason in reasons]
     impoundment = {
         'impoundmentDt': date_value(form.get('date_of_impound'), 'impoundment date'),
-        'impoundmentNoticeNo': required(form.get('VI_number'), 'VI notice number', 12),
+        'impoundmentNoticeNo': notice_number(form.get('VI_number'), 'VI notice number'),
         'originalCauseCds': list(dict.fromkeys(codes)),
         'policeDetachmentId': detachment(session, agency),
         'policeFileNo': required(event.get('agency_file_no'), 'police file number', 15),

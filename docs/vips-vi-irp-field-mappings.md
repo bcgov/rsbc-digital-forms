@@ -9,7 +9,7 @@ The OpenAPI document, code-table response, and repository migration seeds are
 snapshots; they do not establish the contents of the current database or a live
 VIPS environment.
 
-- VIPS OpenAPI document (`vips-api-docs.json`, provided separately)
+- VIPS OpenAPI document v1.4 (`vips-api-docs1.4.json`, provided separately)
 - Supplied code-table response (provided separately)
 - [VIForm](../python/common/models/vi_form.py)
 - [IRPForm](../python/common/models/irp_form.py)
@@ -250,11 +250,12 @@ Required and conditional fields appear first.
 
 ## Integration considerations and open decisions
 
-- Both notice numbers are sent in full, including the check digit.
+- Form notice numbers have nine numeric digits; the last is a check digit.
+  Remove the check digit before sending the eight-digit notice number to VIPS.
+  Preserve any leading zeroes.
 - Both notice endpoints require JSON and OAuth2 client-credentials bearer
-  authentication; successful creation returns `201`. Notice numbers are
-  nonblank and at most 12 characters. Consult `GET /codetables` for active
-  prefixes, causes, roles and detachment IDs.
+  authentication; successful creation returns `201`. Consult `GET /codetables`
+  for active prefixes, causes, roles and detachment IDs.
 - The [VIPS workflow](../python/form_handler/actions_vips.py) retains email in
   `send_to_vips_actions` and processes the `VIPS API` submission event with
   `send_to_vips_api_actions`. Existing
@@ -267,8 +268,9 @@ Required and conditional fields appear first.
   and multipart form data. VI uses `POST /impoundments/{noticeNo}/documents`
   with `documentTypeCd=MV2721`; IRP uses
   `POST /prohibitions/{noticeNo}/documents` with `documentTypeCd=MV2723`.
-  The full form number is `noticeNo`. The file must be nonempty and no larger
-  than 10 MiB. The event is marked sent only after the upload returns `201`;
+  The eight-digit notice number without its check digit is `noticeNo`. The file
+  must be nonempty and no larger than 3 MiB. The event is marked sent only after
+  the upload returns `201`;
   previously sent events are not backfilled.
 - Notice and document requests each send a separate UUID in `X-Correlation-ID`
   and log it as `request_id` in separate Splunk events. A successful notice
@@ -276,10 +278,10 @@ Required and conditional fields appear first.
   response's `documentId`, are logged when present.
 - Failed requests are retried; a `409` from notice creation is treated as
   success because the notice already exists, but a document upload must return
-  `201`. Review the existing VIPS record if a duplicate notice could have
-  originated from another submission. Automatic retries can create duplicate
-  documents if an upload succeeds but its response is lost, or if processing
-  fails after upload and before the event is marked sent.
+  `201`. API v1.4 recommends checking the notice's document list before retrying
+  an upload with an uncertain outcome. Automatic retries remain enabled and can
+  create duplicate documents if an upload succeeds but its response is lost, or
+  if processing fails after upload and before the event is marked sent.
 - Notice and document failures record the error with its correlation ID and
   put the event on hold for retry. The hold action also records an event-on-hold
   error; for VI it changes the event status to `retrying` until the API succeeds.

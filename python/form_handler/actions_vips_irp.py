@@ -3,7 +3,7 @@ import logging
 
 from python.common.models.irp_cause_crossref import IRPCauseCrossRef
 from python.form_handler.actions_vips_common import (
-    VipsMappingError, city_name, date_value, detachment, lookup, officer, registration, required,
+    VipsMappingError, city_name, date_value, detachment, lookup, notice_number, officer, registration, required,
 )
 
 
@@ -20,7 +20,7 @@ def build_payload(session, event, form, user, agency):
         'noticeTypeCd': 'IRP',
         'originalCauseCd': required(cause.vips_original_cause_code, 'VIPS IRP cause'),
         'policeDetachmentId': detachment(session, agency),
-        'prohibitionNoticeNo': required(form.get('irp_number'), 'IRP notice number', 12),
+        'prohibitionNoticeNo': notice_number(form.get('irp_number'), 'IRP notice number'),
         **officer(user),
     }
     for source, target in [('agency_file_no', 'policeFileNo'),

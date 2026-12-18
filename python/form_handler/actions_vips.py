@@ -13,7 +13,9 @@ from python.common.models.event import Event
 from python.common.models.submission_event import SubmissionEvent
 from python.form_handler import actions, rsi_email
 from python.form_handler import actions_vips_irp, actions_vips_vi
-from python.form_handler.actions_vips_common import VipsMappingError, post_vips, post_vips_document, required
+from python.form_handler.actions_vips_common import (
+    VipsMappingError, notice_number, post_vips, post_vips_document, required,
+)
 
 VIPS = 'VIPS'
 VIPS_API = 'VIPS API'
@@ -148,14 +150,14 @@ def send_api_document(**args):
             'vi': ('impoundments', 'VI_number', 'MV2721'),
             'irp': ('prohibitions', 'irp_number', 'MV2723'),
         }[args['event_type']]
-        number = required(args['form_data'].get(number_key), 'notice number', 12)
+        number = notice_number(args['form_data'].get(number_key), 'notice number')
         encoded_pdf = required(args.get('file_data'), 'PDF')
         try:
             pdf = base64.b64decode(encoded_pdf, validate=True)
         except (binascii.Error, ValueError, TypeError) as exc:
             raise VipsMappingError('Invalid base64 PDF') from exc
-        if not pdf or len(pdf) > 10 * 1024 * 1024:
-            raise VipsMappingError('PDF must be nonempty and no larger than 10 MiB')
+        if not pdf or len(pdf) > 3 * 1024 * 1024:
+            raise VipsMappingError('PDF must be nonempty and no larger than 3 MiB')
         error_code = ErrorCode.E12
         response = post_vips_document(
             f'{endpoint}/{quote(str(number), safe="")}/documents', pdf, document_type, args['request_id'])

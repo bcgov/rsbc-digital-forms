@@ -1,5 +1,6 @@
 """Shared VIPS API authentication, reference lookups and registration mapping."""
 import logging
+import re
 from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 
@@ -22,6 +23,14 @@ def required(value, label, max_length=None):
     if max_length and len(str(value)) > max_length:
         raise VipsMappingError(f'{label} exceeds {max_length} characters')
     return value
+
+
+def notice_number(value, label):
+    value = required(value, label)
+    value = str(value)
+    if re.fullmatch(r'[0-9]{9}', value) is None:
+        raise VipsMappingError(f'{label} must contain exactly 9 digits, including the check digit')
+    return value[:-1]
 
 
 def date_value(value, label, pacific=False):
