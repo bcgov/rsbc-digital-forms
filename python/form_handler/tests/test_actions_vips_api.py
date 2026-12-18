@@ -311,6 +311,40 @@ def test_invalid_created_response_json_does_not_retry(monkeypatch, caplog):
     assert 'invalid JSON' in caplog.text
 
 
+@pytest.mark.parametrize('service', ['notice', 'document'])
+def test_vips_http_failures_log_response_body(monkeypatch, caplog, service):
+    response = Mock(text='VIPS rejected the submitted field')
+    error = requests.HTTPError('VIPS request failed', response=response)
+    if service == 'notice':
+        monkeypatch.setattr(actions_vips, 'post_vips', Mock(side_effect=error))
+        success, _ = actions_vips.send_api_payload(
+            event_type='vi', message={'event_id': 1}, vips_api_payload={})
+    else:
+        monkeypatch.setattr(actions_vips, 'post_vips_document', Mock(side_effect=error))
+        success, _ = actions_vips.send_api_document(
+            event_type='vi', form_data={'VI_number': '00123'}, file_data='JVBERi0=',
+            message={'event_id': 1})
+    assert not success
+    assert 'VIPS rejected the submitted field' in caplog.text
+
+
+@pytest.mark.parametrize('service', ['notice', 'document'])
+def test_vips_transport_failures_without_response_do_not_log_response_body(monkeypatch, caplog, service):
+    error = requests.Timeout('VIPS connection timed out')
+    if service == 'notice':
+        monkeypatch.setattr(actions_vips, 'post_vips', Mock(side_effect=error))
+        success, _ = actions_vips.send_api_payload(
+            event_type='vi', message={'event_id': 1}, vips_api_payload={})
+    else:
+        monkeypatch.setattr(actions_vips, 'post_vips_document', Mock(side_effect=error))
+        success, _ = actions_vips.send_api_document(
+            event_type='vi', form_data={'VI_number': '00123'}, file_data='JVBERi0=',
+            message={'event_id': 1})
+    assert not success
+    assert 'response body' not in caplog.text
+    assert 'VIPS connection timed out' in caplog.text
+
+
 def test_vips_api_pipeline_has_separate_destination():
     email_pipeline = actions_vips.send_to_vips_actions()
     api_pipeline = actions_vips.send_to_vips_api_actions()

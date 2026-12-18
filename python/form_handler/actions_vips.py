@@ -92,14 +92,24 @@ def prepare_api_payload(**args):
     return True, args
 
 
+def log_vips_failure(service, args, exc):
+    log_message = '%s failed for event %s, request %s: %s'
+    log_args = (service, args['message'].get('event_id'), args['request_id'], exc)
+    response = getattr(exc, 'response', None)
+    response_body = getattr(response, 'text', None)
+    if response_body:
+        logging.error(log_message + '; response body: %s', *log_args, response_body)
+    else:
+        logging.error(log_message, *log_args)
+
+
 def send_api_payload(**args):
     args['request_id'] = str(uuid.uuid4())
     try:
         endpoint = {'vi': 'impoundments', 'irp': 'prohibitions'}[args['event_type']]
         response = post_vips(endpoint, args['vips_api_payload'], args['request_id'])
     except (requests.RequestException, VipsMappingError, ValueError) as exc:
-        logging.error('VIPS API submission failed for event %s, request %s: %s',
-                      args['message'].get('event_id'), args['request_id'], exc)
+        log_vips_failure('VIPS API submission', args, exc)
         args['error'] = {
             'error_code': ErrorCode.E12,
             'error_details': f'VIPS API submission failed (request {args["request_id"]}): {exc}',
@@ -150,8 +160,7 @@ def send_api_document(**args):
         response = post_vips_document(
             f'{endpoint}/{quote(str(number), safe="")}/documents', pdf, document_type, args['request_id'])
     except (requests.RequestException, VipsMappingError, ValueError) as exc:
-        logging.error('VIPS document upload failed for event %s, request %s: %s',
-                      args['message'].get('event_id'), args['request_id'], exc)
+        log_vips_failure('VIPS document upload', args, exc)
         args['error'] = {
             'error_code': error_code,
             'error_details': f'VIPS document upload failed (request {args["request_id"]}): {exc}',
