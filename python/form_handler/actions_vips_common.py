@@ -168,6 +168,24 @@ def post_vips(endpoint, payload, correlation_id):
     return response
 
 
+def get_vips_documents(endpoint, correlation_id):
+    headers = vips_auth_header()
+    headers['X-Correlation-ID'] = correlation_id
+    logging.debug('listing VIPS documents at %s with correlation ID %s', endpoint, correlation_id)
+    response = requests.get(
+        f'{Config.VIPS_API_ROOT_URL.rstrip("/")}/{endpoint}', headers=headers, timeout=60)
+    if response.status_code != 200:
+        raise requests.HTTPError(
+            f'VIPS document list returned HTTP {response.status_code}', response=response)
+    documents = response.json()
+    if (not isinstance(documents, list) or
+            any(not isinstance(item, dict) or
+                (item.get('documentTypeCd') is not None and not isinstance(item['documentTypeCd'], str))
+                for item in documents)):
+        raise ValueError('Invalid VIPS document list response')
+    return documents
+
+
 def post_vips_document(endpoint, pdf, document_type, correlation_id):
     headers = vips_auth_header()
     headers['X-Correlation-ID'] = correlation_id

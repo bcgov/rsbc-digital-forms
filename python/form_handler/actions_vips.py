@@ -14,11 +14,15 @@ from python.common.models.submission_event import SubmissionEvent
 from python.form_handler import actions, rsi_email
 from python.form_handler import actions_vips_irp, actions_vips_vi
 from python.form_handler.actions_vips_common import (
-    VipsMappingError, notice_number, post_vips, post_vips_document, required,
+    VipsMappingError, get_vips_documents, notice_number, post_vips, post_vips_document, required,
 )
 
 VIPS = 'VIPS'
 VIPS_API = 'VIPS API'
+DOCUMENT_SETTINGS = {
+    'vi': ('impoundments', 'VI_number', 'MV2721'),
+    'irp': ('prohibitions', 'irp_number', 'MV2723'),
+}
 
 def get_submission_event_id(**args)->tuple:
     args['destination']=VIPS
@@ -130,6 +134,7 @@ def send_api_payload(**args):
         'event_id': args['message'].get('event_id'),
         'event_type': args['event_type'],
     }
+    args['vips_notice_exists'] = response.status_code == 409
     if response.status_code == 201:
         try:
             response_data = response.json()
@@ -142,14 +147,50 @@ def send_api_payload(**args):
     return True, args
 
 
+def check_api_documents(**args):
+    args['vips_document_exists'] = False
+    if not args.get('vips_notice_exists'):
+        return True, args
+    args['request_id'] = str(uuid.uuid4())
+    try:
+        endpoint, number_key, document_type = DOCUMENT_SETTINGS[args['event_type']]
+        number = notice_number(args['form_data'].get(number_key), 'notice number')
+        documents = get_vips_documents(
+            f'{endpoint}/{quote(number, safe="")}/documents', args['request_id'])
+    except (requests.RequestException, VipsMappingError, ValueError) as exc:
+        log_vips_failure('VIPS document list', args, exc)
+        args['error'] = {
+            'error_code': ErrorCode.E12,
+            'error_details': f'VIPS document list failed (request {args["request_id"]}): {exc}',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+            'func': check_api_documents,
+        }
+        args['splunk_data'] = {
+            'event': 'VIPS document list failed',
+            'event_id': args['message'].get('event_id'),
+            'event_type': args['event_type'],
+        }
+        return False, args
+    match = next((doc for doc in documents if doc.get('documentTypeCd') == document_type), None)
+    args['vips_document_exists'] = match is not None
+    args['splunk_data'] = {
+        'event': 'VIPS document already exists' if match is not None else 'VIPS document not found',
+        'event_id': args['message'].get('event_id'),
+        'event_type': args['event_type'],
+    }
+    if match is not None and match.get('documentId') is not None:
+        args['splunk_data']['documentId'] = match['documentId']
+    return True, args
+
+
 def send_api_document(**args):
+    if args.get('vips_document_exists'):
+        return True, args
     args['request_id'] = str(uuid.uuid4())
     error_code = ErrorCode.E11
     try:
-        endpoint, number_key, document_type = {
-            'vi': ('impoundments', 'VI_number', 'MV2721'),
-            'irp': ('prohibitions', 'irp_number', 'MV2723'),
-        }[args['event_type']]
+        endpoint, number_key, document_type = DOCUMENT_SETTINGS[args['event_type']]
         number = notice_number(args['form_data'].get(number_key), 'notice number')
         encoded_pdf = required(args.get('file_data'), 'PDF')
         try:
@@ -221,6 +262,13 @@ def send_to_vips_api_actions() -> list:
             {"try": set_api_error, "fail": []},
         ]},
         {"try": send_api_payload, "event": VIPS_API, "fail": [
+            {"try": actions.add_to_retry_queue, "fail": []},
+            {"try": actions.record_event_error, "fail": []},
+            {"try": actions.update_event_status_hold, "fail": []},
+            {"try": splunk.log_to_splunk, "fail": []},
+        ]},
+        {"try": splunk.log_to_splunk, "event": VIPS_API, "fail": []},
+        {"try": check_api_documents, "event": VIPS_API, "fail": [
             {"try": actions.add_to_retry_queue, "fail": []},
             {"try": actions.record_event_error, "fail": []},
             {"try": actions.update_event_status_hold, "fail": []},

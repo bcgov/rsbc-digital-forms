@@ -312,6 +312,7 @@ def test_created_response_id_in_splunk(monkeypatch, form_type, status, body, exp
         event_type=form_type, message={'event_id': 1}, vips_api_payload={},
         config=SimpleNamespace(OPENSHIFT_PLATE='test'))
     assert success
+    assert args['vips_notice_exists'] is (status == 409)
     actions_vips.splunk.log_to_splunk(**args)
     event = splunk_post.call_args.args[0]['event']
     assert {key: event[key] for key in ('impoundmentId', 'prohibitionId') if key in event} == expected
@@ -435,6 +436,8 @@ def test_pipeline_sends_api_once_and_keeps_email_separate(
     monkeypatch.setattr(actions_vips, 'post_vips', posted)
     document = Mock(return_value=Mock(status_code=201, json=Mock(return_value={'documentId': 8})))
     monkeypatch.setattr(actions_vips, 'post_vips_document', document)
+    document_list = Mock()
+    monkeypatch.setattr(actions_vips, 'get_vips_documents', document_list)
     monkeypatch.setattr(actions_vips_vi, 'build_payload', Mock(return_value={'impoundment': {}}))
     monkeypatch.setattr(actions_vips_irp, 'build_payload', Mock(return_value={'prohibition': {}}))
     splunk_post = Mock()
@@ -452,6 +455,7 @@ def test_pipeline_sends_api_once_and_keeps_email_separate(
                  user_data={}, agency_data={})
     assert posted.call_count == expected_posts
     assert document.call_count == expected_posts
+    document_list.assert_not_called()
     if expected_posts:
         assert changed == [(11, 'processing'), (11, expected_status)]
         if event_type == 'vi':
@@ -599,6 +603,8 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
     monkeypatch.setattr(actions_vips, 'post_vips', notice)
     document = Mock(side_effect=requests.Timeout('document timed out'))
     monkeypatch.setattr(actions_vips, 'post_vips_document', document)
+    document_list = Mock(return_value=[])
+    monkeypatch.setattr(actions_vips, 'get_vips_documents', document_list)
     retry = Mock(side_effect=lambda **args: (True, args))
     retry.__name__ = 'add_to_retry_queue'
     monkeypatch.setattr(actions_vips.actions, 'add_to_retry_queue', retry)
@@ -616,6 +622,7 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
                  form_data={number_key: '009001234' if event_type == 'vi' else '219001234'},
                  file_data='JVBERi0=', user_data={}, agency_data={})
     assert notice.call_count == document.call_count == retry.call_count == 1
+    assert document_list.call_count == (notice_status == 409)
     assert changed == [(11, 'processing'), (11, 'retrying')]
     assert record.call_count == 2
     error = record.call_args_list[0].kwargs['error']
@@ -627,6 +634,146 @@ def test_pipeline_retries_failed_document_after_successful_notice(monkeypatch, n
     assert record.call_args_list[1].kwargs['error']['error_code'] == ErrorCode.E06
     if event_type == 'vi':
         assert session.query.return_value.filter.return_value.one.return_value.vi_sent_status == 'retrying'
+
+
+@pytest.mark.parametrize('event_type,number_key,number,endpoint,document_type', [
+    ('vi', 'VI_number', '009001234', 'impoundments/00900123/documents', 'MV2721'),
+    ('irp', 'irp_number', '219001234', 'prohibitions/21900123/documents', 'MV2723'),
+])
+@pytest.mark.parametrize('existing', [True, False])
+def test_existing_notice_checks_documents_before_upload(
+        monkeypatch, event_type, number_key, number, endpoint, document_type, existing):
+    session = Mock()
+    session.query.return_value.filter_by.return_value.one_or_none.return_value = SimpleNamespace(
+        submission_event_id=11, status='pending')
+    session.query.return_value.filter.return_value.one.return_value = SimpleNamespace(vi_sent_status='sent')
+    app = Mock()
+    app.app_context.return_value = nullcontext()
+    builder = actions_vips_vi if event_type == 'vi' else actions_vips_irp
+    monkeypatch.setattr(builder, 'build_payload', Mock(return_value={}))
+    monkeypatch.setattr(actions_vips, 'post_vips', Mock(return_value=Mock(status_code=409)))
+    docs = [{'documentTypeCd': 'OTHER', 'documentId': 10}]
+    if existing:
+        docs.append({'documentTypeCd': document_type, 'documentId': 42})
+    document_list = Mock(return_value=docs)
+    monkeypatch.setattr(actions_vips, 'get_vips_documents', document_list)
+    document = Mock(return_value=Mock(status_code=201, json=Mock(return_value={'documentId': 43})))
+    monkeypatch.setattr(actions_vips, 'post_vips_document', document)
+    splunk_post = Mock()
+    monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
+    changed = []
+    monkeypatch.setattr(actions_vips.actions, '_update_submission_event_status',
+                        lambda _db, event_id, status: changed.append((event_id, status)))
+
+    middle_logic(actions_vips.send_to_vips_api_actions(), app=app, db=SimpleNamespace(session=session),
+                 event_type=event_type, config=SimpleNamespace(OPENSHIFT_PLATE='test'),
+                 storage_ref={'form_ref_id': 3}, message={'event_id': 1, 'event_type': event_type},
+                 event_data={}, form_data={number_key: number}, file_data=None if existing else 'JVBERi0=',
+                 user_data={}, agency_data={})
+    assert changed == [(11, 'processing'), (11, 'sent')]
+    assert document_list.call_args.args[0] == endpoint
+    request_id = document_list.call_args.args[1]
+    assert str(UUID(request_id)) == request_id
+    events = [call.args[0]['event'] for call in splunk_post.call_args_list]
+    lookup_event = events[1]
+    assert lookup_event['request_id'] == request_id
+    if existing:
+        document.assert_not_called()
+        assert lookup_event['event'] == 'VIPS document already exists'
+        assert lookup_event['documentId'] == 42
+    else:
+        assert lookup_event['event'] == 'VIPS document not found'
+        assert document.call_count == 1
+        assert document.call_args.args[0] == endpoint
+        assert document.call_args.args[2] == document_type
+        assert document.call_args.args[3] != request_id
+
+
+@pytest.mark.parametrize('event_type,number_key', [('vi', 'VI_number'), ('irp', 'irp_number')])
+def test_failed_document_list_retries_without_upload(monkeypatch, event_type, number_key):
+    session = Mock()
+    session.query.return_value.filter_by.return_value.one_or_none.return_value = SimpleNamespace(
+        submission_event_id=11, status='pending')
+    app = Mock()
+    app.app_context.return_value = nullcontext()
+    builder = actions_vips_vi if event_type == 'vi' else actions_vips_irp
+    monkeypatch.setattr(builder, 'build_payload', Mock(return_value={}))
+    monkeypatch.setattr(actions_vips, 'post_vips', Mock(return_value=Mock(status_code=409)))
+    listing = Mock(side_effect=requests.Timeout('list timed out'))
+    monkeypatch.setattr(actions_vips, 'get_vips_documents', listing)
+    document = Mock()
+    monkeypatch.setattr(actions_vips, 'post_vips_document', document)
+    retry = Mock(side_effect=lambda **args: (True, args))
+    retry.__name__ = 'add_to_retry_queue'
+    monkeypatch.setattr(actions_vips.actions, 'add_to_retry_queue', retry)
+    record = Mock(side_effect=lambda **args: (True, args))
+    record.__name__ = 'record_event_error'
+    monkeypatch.setattr(actions_vips.actions, 'record_event_error', record)
+    splunk_post = Mock()
+    monkeypatch.setattr(actions_vips.splunk, '_post_to_splunk', splunk_post)
+    changed = []
+    monkeypatch.setattr(actions_vips.actions, '_update_submission_event_status',
+                        lambda _db, event_id, status: changed.append((event_id, status)))
+
+    middle_logic(actions_vips.send_to_vips_api_actions(), app=app, db=SimpleNamespace(session=session),
+                 event_type=event_type, config=SimpleNamespace(OPENSHIFT_PLATE='test'),
+                 storage_ref={'form_ref_id': 3}, message={'event_id': 1, 'event_type': event_type},
+                 event_data={}, form_data={number_key: '009001234'}, file_data='JVBERi0=',
+                 user_data={}, agency_data={})
+    document.assert_not_called()
+    assert retry.call_count == 1
+    assert changed == [(11, 'processing'), (11, 'retrying')]
+    error = record.call_args_list[0].kwargs['error']
+    assert error['error_code'] == ErrorCode.E12
+    assert error['func'] is actions_vips.check_api_documents
+    assert listing.call_args.args[1] in error['error_details']
+    assert splunk_post.call_args.args[0]['event']['request_id'] == listing.call_args.args[1]
+
+
+@pytest.mark.parametrize('body', [{}, [None], [{'documentTypeCd': 42}]])
+def test_document_list_rejects_malformed_response(monkeypatch, body):
+    monkeypatch.setattr(actions_vips_common, 'vips_auth_header', Mock(return_value={'Authorization': 'Bearer token'}))
+    response = Mock(status_code=200, json=Mock(return_value=body))
+    monkeypatch.setattr(actions_vips_common.requests, 'get', Mock(return_value=response))
+    monkeypatch.setattr(actions_vips_common.Config, 'VIPS_API_ROOT_URL', 'https://test')
+    with pytest.raises(ValueError, match='Invalid VIPS document list response'):
+        actions_vips_common.get_vips_documents('impoundments/00900123/documents', 'correlation')
+
+
+def test_document_list_rejects_invalid_json(monkeypatch):
+    monkeypatch.setattr(actions_vips_common, 'vips_auth_header', Mock(return_value={}))
+    monkeypatch.setattr(actions_vips_common.Config, 'VIPS_API_ROOT_URL', 'https://test')
+    response = Mock(status_code=200)
+    response.json.side_effect = ValueError('invalid JSON')
+    monkeypatch.setattr(actions_vips_common.requests, 'get', Mock(return_value=response))
+    with pytest.raises(ValueError, match='invalid JSON'):
+        actions_vips_common.get_vips_documents('impoundments/00900123/documents', 'correlation')
+
+
+def test_document_list_uses_authentication_and_correlation(monkeypatch):
+    config = actions_vips_common.Config
+    for key in ('VIPS_API_ROOT_URL', 'VIPS_TOKEN_URL', 'VIPS_CLIENT_ID', 'VIPS_CLIENT_SECRET'):
+        monkeypatch.setattr(config, key, 'https://test')
+    token = Mock()
+    token.json.return_value = {'access_token': 'token'}
+    monkeypatch.setattr(actions_vips_common.requests, 'post', Mock(return_value=token))
+    get = Mock(return_value=Mock(status_code=200, json=Mock(return_value=[])))
+    monkeypatch.setattr(actions_vips_common.requests, 'get', get)
+    assert actions_vips_common.get_vips_documents('impoundments/00900123/documents', 'correlation') == []
+    assert get.call_args.args[0] == 'https://test/impoundments/00900123/documents'
+    assert get.call_args.kwargs['headers'] == {
+        'Authorization': 'Bearer token', 'X-Correlation-ID': 'correlation'}
+    assert get.call_args.kwargs['timeout'] == 60
+
+
+def test_document_list_http_error_retains_response(monkeypatch):
+    monkeypatch.setattr(actions_vips_common, 'vips_auth_header', Mock(return_value={}))
+    monkeypatch.setattr(actions_vips_common.Config, 'VIPS_API_ROOT_URL', 'https://test')
+    response = Mock(status_code=503, text='VIPS unavailable')
+    monkeypatch.setattr(actions_vips_common.requests, 'get', Mock(return_value=response))
+    with pytest.raises(requests.HTTPError) as error:
+        actions_vips_common.get_vips_documents('prohibitions/21900123/documents', 'correlation')
+    assert error.value.response is response
 
 
 @pytest.mark.parametrize('file_data', [

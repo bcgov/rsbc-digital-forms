@@ -272,16 +272,17 @@ Required and conditional fields appear first.
   must be nonempty and no larger than 3 MiB. The event is marked sent only after
   the upload returns `201`;
   previously sent events are not backfilled.
-- Notice and document requests each send a separate UUID in `X-Correlation-ID`
-  and log it as `request_id` in separate Splunk events. A successful notice
+- Notice, document-list and upload requests each send a separate UUID in
+  `X-Correlation-ID` and log it as `request_id` in separate Splunk events. A successful notice
   response's `impoundmentId` for VI or `prohibitionId` for IRP, and a document
   response's `documentId`, are logged when present.
 - Failed requests are retried; a `409` from notice creation is treated as
-  success because the notice already exists, but a document upload must return
-  `201`. API v1.4 recommends checking the notice's document list before retrying
-  an upload with an uncertain outcome. Automatic retries remain enabled and can
-  create duplicate documents if an upload succeeds but its response is lost, or
-  if processing fails after upload and before the event is marked sent.
+  success because the notice already exists. The handler then lists documents
+  for that notice and skips the upload if a document with the expected type is
+  already associated. A failed or invalid list response is retried without
+  uploading. Otherwise a document upload must return `201`. A type match does
+  not verify file contents, and concurrent uploads or writes not yet associated
+  when the list is checked can still create duplicate documents.
 - Notice and document failures record the error with its correlation ID and
   put the event on hold for retry. The hold action also records an event-on-hold
   error; for VI it changes the event status to `retrying` until the API succeeds.
