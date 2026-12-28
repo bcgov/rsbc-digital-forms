@@ -26,6 +26,7 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import Dict, List, Optional, Tuple
 
 import sqlalchemy as sa
@@ -64,10 +65,10 @@ AGENCY_CSV_COLUMNS = [
 ]
 
 
-def agency_csv_row(status: str, row: AgencyRow, target: Optional[Detachment] = None, note: str = '') -> dict:
-    return {'status': status, 'note': note, 'agency_id': row.agency_id, 'agency_name': row.agency_name,
-            'agency_city': row.agency_city,
-            'current_vips_id': row.vips_id, 'current_vips_name': row.vips_name,
+def agency_csv_row(status: str, row: Optional[AgencyRow], target: Optional[Detachment] = None, note: str = '') -> dict:
+    return {'status': status, 'note': note, 'agency_id': row.agency_id if row else '',
+            'agency_name': row.agency_name if row else '', 'agency_city': row.agency_city if row else '',
+            'current_vips_id': row.vips_id if row else '', 'current_vips_name': row.vips_name if row else '',
             'vips_id': target.id if target else '', 'vips_name': target.name if target else ''}
 
 
@@ -134,6 +135,21 @@ def prefer_kind(row: AgencyRow, candidates: List[Detachment]) -> Optional[Detach
     return chosen[0] if len(chosen) == 1 else None
 
 
+def prefer_agency_name(row: AgencyRow, candidates: List[Detachment]) -> Optional[Detachment]:
+    agency_name = ' '.join(tokens(row.agency_name))
+    if not agency_name:
+        return None
+    ranked = []
+    for candidate in candidates:
+        base, _ = split_suffix(candidate)
+        name = base if base is not None else ' '.join(tokens(candidate.name))
+        ranked.append((SequenceMatcher(None, agency_name, name).ratio(), candidate))
+    ranked.sort(key=lambda item: (-item[0], item[1].id))
+    if ranked[0][0] >= ACCEPT and ranked[0][0] - ranked[1][0] >= AMBIGUITY_MARGIN:
+        return ranked[0][1]
+    return None
+
+
 def load_detachments(path: Optional[str]) -> List[Detachment]:
     items = {int(i['identityId']): Detachment(int(i['identityId']), (i.get('identityNm') or '').strip())
              for i in load_codetable_items(path, 'policeDetachments')}
@@ -141,7 +157,8 @@ def load_detachments(path: Optional[str]) -> List[Detachment]:
 
 
 def sync(conn, detachments: List[Detachment], guess_known=False) -> Dict[str, list]:
-    report = {k: [] for k in ('refreshed', 'unchanged', 'matched', 'review', 'ambiguous', 'unmatched', 'stale')}
+    report = {k: [] for k in ('refreshed', 'unchanged', 'matched', 'review', 'ambiguous', 'unmatched', 'stale',
+                              'only_in_vips')}
     csv_rows: List[dict] = []
     report['csv_rows'] = csv_rows
     if conn.dialect.name == 'postgresql':
@@ -151,6 +168,7 @@ def sync(conn, detachments: List[Detachment], guess_known=False) -> Dict[str, li
         'SELECT agency_id, agency_name, agency_city, icbc_detachment_name, icbc_city_name, '
         'vips_policedetachments_agency_id AS vips_id, vips_policedetachments_agency_nm AS vips_name '
         'FROM agency_cross_refs ORDER BY agency_id'))]
+    ambiguous_rows = []
 
     for row in rows:
         current = int(row.vips_id) if row.vips_id and str(row.vips_id).strip().isdigit() else None
@@ -190,6 +208,11 @@ def sync(conn, detachments: List[Detachment], guess_known=False) -> Dict[str, li
             if by_kind is not None:
                 target, tied, stale_note = by_kind, [], (stale_note + '; ' if stale_note else '') + \
                     f'{agency_kind(row)} agencies use ({split_suffix(by_kind)[1]}) detachments'
+            elif tied:
+                preferred = prefer_agency_name(row, tied)
+                if preferred is not None:
+                    target, tied = preferred, []
+                    stale_note = (stale_note + '; ' if stale_note else '') + 'closest agency name'
             stored_name_exists = any(tokens(row.vips_name) == tokens(d.name) for d in detachments)
             if target is not None and not by_kind and row.vips_name and not stored_name_exists and not guess_known:
                 # The row had a deliberate mapping (e.g. BCHP -> a traffic services unit) that
@@ -199,11 +222,10 @@ def sync(conn, detachments: List[Detachment], guess_known=False) -> Dict[str, li
                     'review', row, target, 'suggestion only, not applied; stored VIPS name gone from VIPS'))
                 continue
             if target is None:
-                names = ', '.join(f'{d.id} {d.name!r}' for d in tied)
-                report['ambiguous' if tied else 'unmatched'].append(f'{label}' + (f' -> {names}' if tied else ''))
                 if tied:
-                    csv_rows.extend(agency_csv_row('ambiguous', row, d, stale_note) for d in tied)
+                    ambiguous_rows.append((row, tied, stale_note))
                 else:
+                    report['unmatched'].append(label)
                     csv_rows.append(agency_csv_row('no match', row, None, stale_note))
                 continue
             report['matched'].append(f'{label} -> VIPS {target.id} {target.name!r}')
@@ -213,6 +235,57 @@ def sync(conn, detachments: List[Detachment], guess_known=False) -> Dict[str, li
             'UPDATE agency_cross_refs SET vips_policedetachments_agency_id = :i, '
             'vips_policedetachments_agency_nm = :n WHERE agency_id = :a'),
             {'i': str(target.id), 'n': target.name, 'a': row.agency_id})
+
+    linked = {}
+    for record in conn.execute(sa.text(
+            'SELECT agency_id, vips_policedetachments_agency_id FROM agency_cross_refs')):
+        value = record.vips_policedetachments_agency_id
+        if value and str(value).strip().isdigit():
+            linked.setdefault(int(value), set()).add(record.agency_id)
+    while ambiguous_rows:
+        proposals = {}
+        for row, tied, stale_note in ambiguous_rows:
+            unused = [d for d in tied if not (linked.get(d.id, set()) - {row.agency_id})]
+            if len(unused) == 1:
+                proposals.setdefault(unused[0].id, []).append((row, unused[0], stale_note))
+        resolved = set()
+        for candidates in proposals.values():
+            if len(candidates) != 1:
+                continue
+            row, target, stale_note = candidates[0]
+            label = f'{row.agency_id} {row.agency_name!r}'
+            stored_name_exists = any(tokens(row.vips_name) == tokens(d.name) for d in detachments)
+            if row.vips_name and not stored_name_exists and not guess_known:
+                report['review'].append(f'{label}: stored {row.vips_name!r}; suggested VIPS {target.id} {target.name!r}')
+                csv_rows.append(agency_csv_row(
+                    'review', row, target, 'suggestion only, not applied; stored VIPS name gone from VIPS'))
+            else:
+                report['matched'].append(f'{label} -> VIPS {target.id} {target.name!r}')
+                csv_rows.append(agency_csv_row('updated' if row.vips_id else 'new', row, target,
+                                               (stale_note + '; ' if stale_note else '') +
+                                               'only unused ambiguous candidate'))
+                conn.execute(sa.text(
+                    'UPDATE agency_cross_refs SET vips_policedetachments_agency_id = :i, '
+                    'vips_policedetachments_agency_nm = :n WHERE agency_id = :a'),
+                    {'i': str(target.id), 'n': target.name, 'a': row.agency_id})
+                if row.vips_id and str(row.vips_id).strip().isdigit():
+                    linked.get(int(row.vips_id), set()).discard(row.agency_id)
+                linked.setdefault(target.id, set()).add(row.agency_id)
+            resolved.add(row.agency_id)
+        if not resolved:
+            break
+        ambiguous_rows = [item for item in ambiguous_rows if item[0].agency_id not in resolved]
+    for row, tied, stale_note in ambiguous_rows:
+        names = ', '.join(f'{d.id} {d.name!r}' for d in tied)
+        report['ambiguous'].append(f'{row.agency_id} {row.agency_name!r} -> {names}')
+        csv_rows.extend(agency_csv_row('ambiguous', row, d, stale_note) for d in tied)
+    csv_rows.sort(key=lambda item: item['agency_id'])
+    reported_ids = {row['vips_id'] for row in csv_rows if row['vips_id'] != ''}
+    reported_ids.update(vips_id for vips_id, agencies in linked.items() if agencies)
+    for detachment in detachments:
+        if detachment.id not in reported_ids:
+            report['only_in_vips'].append(f'VIPS {detachment.id} {detachment.name!r}')
+            csv_rows.append(agency_csv_row('Only in VIPS', None, detachment))
     return report
 
 
@@ -222,6 +295,7 @@ def print_report(report: Dict[str, list], verbose: bool):
         'stale': 'Ids no longer in VIPS', 'matched': 'Newly matched by name',
         'review': 'Stored name gone from VIPS, suggestion only (use --guess-known to apply)',
         'ambiguous': 'Ambiguous (skipped, review manually)', 'unmatched': 'No VIPS match found (unchanged)',
+        'only_in_vips': 'Only in VIPS',
     }
     for key, title in titles.items():
         print(f'{title}: {len(report[key])}')

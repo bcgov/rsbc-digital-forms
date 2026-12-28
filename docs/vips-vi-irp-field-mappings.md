@@ -124,7 +124,9 @@ run (report only, rolled back) unless `--apply` is given. `--csv PATH` writes
 every proposed pairing, even in a dry run, with `status`, `note`, `agency_id`,
 `agency_name`, `agency_city`, the current stored VIPS id and name, and the
 proposed `vips_id` and `vips_name`. Statuses are `unchanged`, `updated`, `new`,
-`review`, `ambiguous` and `no match`.
+`review`, `ambiguous`, `no match` and `Only in VIPS`. The final log section and
+CSV rows list VIPS detachments not matched, suggested, or currently linked to
+any agency; those rows leave the agency fields empty.
 
 Matching:
 
@@ -139,6 +141,12 @@ Matching:
   detachment are matched by name: the stored VIPS name, agency name, ICBC
   detachment name and city are compared, ignoring generic words such as RCMP,
   Police, Dept and BCHP. Only confident, unambiguous matches are written.
+- When candidates are otherwise ambiguous, a clearly closer full agency name
+  can break the tie (for example `BCHP BURNABY` prefers `BCHP - Burnaby` over
+  `Burnaby`). The `(M)`/`(P)` preference above takes precedence.
+- If an ambiguity remains and exactly one candidate is not linked to another
+  agency, it is selected after other matches have been processed. Competing
+  ambiguous agencies are left for review rather than arbitrarily claiming it.
 - Several equally good candidates (for example `Surrey (M)` vs `Surrey (P)` for a
   municipal police agency, or an ICBC detachment name that points to a
   neighbouring detachment) are reported as `ambiguous` and left unchanged for
