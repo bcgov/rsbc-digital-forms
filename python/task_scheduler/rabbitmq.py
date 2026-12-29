@@ -56,6 +56,31 @@ class RabbitMQ:
 
         return False
 
+    def publish_confirmed(self, queue_name: str, payload: bytes):
+        logging.info('publish with confirmation to: ' + queue_name)
+        for tries in range(RabbitMQ.MaximumTriesAfterError):
+            try:
+                self._refresh_connection(queue_name)
+                self.channel.confirm_delivery()
+                self.channel.basic_publish(
+                    exchange='',
+                    routing_key=queue_name,
+                    body=payload,
+                    properties=pika.BasicProperties(
+                        delivery_mode=2,
+                        content_type='application/json',
+                    ),
+                    mandatory=True,
+                )
+                return True
+            except Exception as error:
+                logging.warning(
+                    "Could not publish confirmed message; trying to reestablish the connection: %s",
+                    error,
+                )
+                self._refresh_connection(queue_name)
+        return False
+
     def _refresh_connection(self, queue_name):
         self.connection = self._get_connection(self.amqp_connection)
         self.channel = self._get_channel(self.connection)

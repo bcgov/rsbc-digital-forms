@@ -1,5 +1,5 @@
 import logging
-from python.common.models import Event,Submission,SubmissionFormRef,FormsflowOfflineSubmission
+from python.common.models import Event,Submission,SubmissionFormRef,FormsflowOfflineSubmission,SubmissionEvent,TarCollision
 import logging
 from python.task_scheduler.eventqueuefuncs import record_queue_error
 
@@ -50,6 +50,68 @@ def query_pending_events(app,db):
         errmsg="No pending events found"
         return False,errmsg, None
     return True,None, events
+
+def query_pending_mv6020_events(app, db):
+    """Query pending original-MV6020 ODW destination events."""
+    logging.debug("Query the database for pending MV6020 ODW events.")
+    events = []
+    try:
+        with app.app_context():
+            event_data = db.session.query(SubmissionEvent) \
+                .join(SubmissionFormRef, SubmissionEvent.form_ref_id == SubmissionFormRef.form_ref_id) \
+                .join(Submission, SubmissionFormRef.submission_id == Submission.submission_id) \
+                .join(TarCollision, TarCollision.submission_id == Submission.submission_id) \
+                .filter(SubmissionEvent.destination == 'ODW') \
+                .filter(SubmissionEvent.status == 'pending') \
+                .filter(SubmissionFormRef.form_type == 'MV6020') \
+                .filter(TarCollision.revision == 0) \
+                .all()
+            if len(event_data) == 0:
+                return False, "No pending MV6020 ODW events found", None
+
+            for event in event_data:
+                form_ref = event.submission_form_ref
+                submission_id = form_ref.submission_id
+                events.append({
+                    'submission_event_id': event.submission_event_id,
+                    'event_id': submission_id,
+                    'submission_id': submission_id,
+                    'Key': form_ref.storage_key,
+                    'FormType': form_ref.form_type,
+                })
+    except Exception as e:
+        logging.error(e, exc_info=True)
+        record_queue_error(app, None, query_pending_mv6020_events, str(e))
+        return False, f"Error querying pending MV6020 ODW events: {e}", None
+
+    return True, None, events
+
+def update_mv6020_event_status(app, db, submission_event_id, status):
+    """Update an MV6020 ODW SubmissionEvent status."""
+    logging.debug("Update the MV6020 ODW event status.")
+    try:
+        with app.app_context():
+            event_data = db.session.query(SubmissionEvent) \
+                .filter(
+                    SubmissionEvent.submission_event_id == submission_event_id,
+                    SubmissionEvent.destination == 'ODW',
+                ) \
+                .all()
+            if len(event_data) != 1:
+                return False, "No MV6020 ODW event found or multiple events found"
+
+            event_data[0].status = status
+            db.session.commit()
+    except Exception as e:
+        logging.error(e, exc_info=True)
+        record_queue_error(
+            app,
+            {'submission_event_id': submission_event_id},
+            update_mv6020_event_status,
+            str(e),
+        )
+        return False, f"Error updating MV6020 ODW event status: {e}"
+    return True, None
 
 def update_event_status(app,db,submission_id,event_id,status):
     """Update the event status."""
