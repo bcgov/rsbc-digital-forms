@@ -14,6 +14,7 @@ twelve_hours_submitted = "12hr_submitted"
 twenty_four_hours_submitted = "24hr_submitted"
 vi_submitted = "vi_submitted"
 irp_submitted = "irp_submitted"
+mv6020_submitted = "mv6020_submitted"
 
 def twelve_hours_event(**args):
     try:
@@ -281,6 +282,137 @@ def irp_event(**args):
         return False, args
 
     return True, args
+
+def mv6020_event(**args):
+    submission_id = args.get('submission_id')
+    try:
+        logging.verbose(f"sending mv6020_submitted to RIDE with args: {args}")
+        submission = args.get('submission')
+        collision = args.get('collision')
+        location = args.get('collision_location')
+        details = args.get('collision_details')
+        agency = args.get('agency')
+        officer = args.get('officer')
+        if submission is None or collision is None or location is None:
+            raise LookupError('MV6020 submission, collision, or location data is missing')
+
+        payload_record = {
+            'eventID': submission_id,
+            'eventVersion': 1.0,
+            'eventDtm': date_time_to_local_tz_string(submission.created_dt),
+            'eventType': mv6020_submitted,
+            'collisionCaseNumber': collision.collision_case_num,
+            'policeFileNumber': collision.police_file_num,
+            'dateOfCollision': format_date_only(collision.date_collision),
+            'timeOfCollision': (
+                collision.time_collision.strftime('%H:%M')
+                if collision.time_collision is not None
+                else None
+            ),
+            'reportedDate': format_date_only(collision.date_reported),
+            'icbcSubmissionDate': (
+                date_time_to_local_tz_string(collision.icbc_submission_date)
+                if collision.icbc_submission_date is not None
+                else None
+            ),
+            'collisionType': details.collision_type if details is not None else None,
+            'vjurCde': agency.vjur if agency is not None else None,
+            'enforcementAgencyName': agency.agency_name if agency is not None else None,
+            'icbcPoliceAgencyCode': collision.police_agency_code,
+            'badgeNumber': officer.badge_number if officer is not None else None,
+            'officerDisplayName': officer.display_name if officer is not None else None,
+            'cityName': location.city_name,
+            'streetOn': location.street_on,
+            'streetAt': location.street_at,
+        }
+
+        address = _build_mv6020_address(location)
+        event_payload = {
+            'typeofevent': mv6020_submitted,
+            'mv6020Payload': payload_record,
+        }
+        if location.lat_decim_degrees is not None and location.long_decim_degrees is not None:
+            event_payload['locationRequestPayload'] = {
+                'latitude': float(location.lat_decim_degrees),
+                'longitude': float(location.long_decim_degrees),
+                'requestedAddress': address,
+                'fullAddress': address,
+            }
+
+        endpoint = f"{ride_url}/dfV2events/mv6020submitted"
+        headers = {'ride-api-key': ride_key}
+        logging.info(f'calling RIDE Producer endpoint: {endpoint}')
+        response = requests.post(
+            endpoint,
+            json=event_payload,
+            verify=False,
+            headers=headers,
+            timeout=30,
+        )
+        if response.status_code != 200:
+            retryable = response.status_code == 429 or response.status_code >= 500
+            args['error'] = {
+                'error_code': ErrorCode.R01,
+                'error_details': (
+                    f'Error in sending mv6020_submitted event to RIDE, '
+                    f'Response code: {response.status_code} response text: {response.text}'
+                ),
+                'event_type': 'mv6020',
+                'func': mv6020_event,
+                'event_id': submission_id,
+                'retryable': retryable,
+            }
+            logging.error('error in sending mv6020_submitted event to RIDE')
+            logging.error(f'error code: {response.status_code} error message: {response.text}')
+            return False, args
+        logging.debug(response.text)
+    except (requests.Timeout, requests.ConnectionError) as e:
+        logging.exception(e)
+        args['error'] = {
+            'error_code': ErrorCode.R01,
+            'error_details': str(e),
+            'event_type': 'mv6020',
+            'func': mv6020_event,
+            'event_id': submission_id,
+            'retryable': True,
+        }
+        return False, args
+    except requests.RequestException as e:
+        logging.exception(e)
+        args['error'] = {
+            'error_code': ErrorCode.R01,
+            'error_details': str(e),
+            'event_type': 'mv6020',
+            'func': mv6020_event,
+            'event_id': submission_id,
+            'retryable': True,
+        }
+        return False, args
+    except Exception as e:
+        logging.exception(e)
+        args['error'] = {
+            'error_code': ErrorCode.R01,
+            'error_details': str(e),
+            'event_type': 'mv6020',
+            'func': mv6020_event,
+            'event_id': submission_id,
+            'retryable': False,
+        }
+        return False, args
+    return True, args
+
+
+def _build_mv6020_address(location):
+    street_parts = [
+        part.strip() for part in (location.street_on, location.street_at)
+        if part and part.strip()
+    ]
+    if street_parts:
+        street_address = '/'.join(street_parts)
+        return ', '.join(part for part in (street_address, (location.city_name or '').strip()) if part)
+
+    return 'NA'
+
 
 def fill_location(args, eventPayload):
     if 'latitude' in args['event_data'] and 'longitude' in args['event_data'] and args['event_data']['latitude'] and args['event_data']['longitude']:

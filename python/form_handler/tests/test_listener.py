@@ -24,7 +24,45 @@ def test_main_registers_storage_and_offline_queues():
     assert queues == {
         "storage-events": listener.callback,
         "offline-submissions": listener.offline_submission_callback,
+        "df-mv6020-events": listener.mv6020_callback,
     }
+
+
+def test_mv6020_callback_runs_business_pipeline(monkeypatch):
+    message = {'submission_id': 42, 'submission_event_id': 7}
+    pipeline = [{'try': Mock(), 'fail': []}]
+    monkeypatch.setattr(listener_module, 'decode_message', Mock(return_value=message))
+    process_pipeline = Mock(return_value=pipeline)
+    middle_logic = Mock()
+    monkeypatch.setattr(
+        listener_module.business,
+        'process_incoming_mv6020',
+        process_pipeline,
+    )
+    monkeypatch.setattr(listener_module.helper, 'middle_logic', middle_logic)
+
+    config = SimpleNamespace(
+        ENCRYPT_KEY='key',
+        MV6020_ODW_WATCH_QUEUE='df-mv6020-events',
+    )
+    writer = Mock()
+    callback = Listener(config, writer, Mock()).mv6020_callback
+    channel = Mock()
+    method = SimpleNamespace(delivery_tag=11)
+
+    callback(channel, method, None, b'message')
+
+    process_pipeline.assert_called_once_with()
+    assert message['event_type'] == 'mv6020'
+    middle_logic.assert_called_once_with(
+        pipeline,
+        message=message,
+        config=config,
+        writer=writer,
+        app=listener_module.application,
+        db=listener_module.db,
+    )
+    channel.basic_ack.assert_called_once_with(delivery_tag=11)
 
 
 def test_offline_submission_callback_runs_business_pipeline(monkeypatch):
