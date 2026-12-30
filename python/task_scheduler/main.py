@@ -7,6 +7,7 @@ import logging.config
 from python.task_scheduler.dbfuncs import query_pending_events
 from python.task_scheduler.form_events import process_pending_events
 from python.task_scheduler.offline_submissions import process_offline_submission
+from python.task_scheduler.mv6020_events import process_pending_mv6020_events
 
 
 # app = Flask(__name__)
@@ -49,6 +50,12 @@ def create_app():
         seconds=Config.TASK_SCHEDULER_INTERVAL_SECONDS,
         args=[app, db],
     )
+    scheduler.add_job(
+        process_pending_mv6020_events,
+        'interval',
+        seconds=Config.TASK_SCHEDULER_INTERVAL_SECONDS,
+        args=[app, db],
+    )
     
     scheduler.start()
     return app
@@ -63,6 +70,12 @@ if __name__ == '__main__':
     )
     scheduler.add_job(
         process_offline_submission,
+        'interval',
+        seconds=Config.TASK_SCHEDULER_INTERVAL_SECONDS,
+        args=[app, db],
+    )
+    scheduler.add_job(
+        process_pending_mv6020_events,
         'interval',
         seconds=Config.TASK_SCHEDULER_INTERVAL_SECONDS,
         args=[app, db],

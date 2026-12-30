@@ -50,6 +50,7 @@ class Listener:
             self.listener.consume_queues({
                 self.config.STORAGE_WATCH_QUEUE: self.callback,
                 self.config.OFFLINE_SUBMISSION_WATCH_QUEUE: self.offline_submission_callback,
+                getattr(self.config, 'MV6020_ODW_WATCH_QUEUE', 'df-mv6020-events'): self.mv6020_callback,
             })
 
     def callback(self, ch, method, properties, body):
@@ -77,6 +78,27 @@ class Listener:
             # must have saved / handled the message before we get here.
         except Exception as e:
             logging.error(e)
+
+        ch.basic_ack(delivery_tag=method.delivery_tag)
+
+    def mv6020_callback(self, ch, method, properties, body):
+        message_dict = None
+        try:
+            message_dict = decode_message(body, self.config.ENCRYPT_KEY)
+            message_dict['event_type'] = 'mv6020'
+            logging.info('MV6020 ODW submission: {}'.format(message_dict))
+            helper.middle_logic(
+                business.process_incoming_mv6020(),
+                message=message_dict,
+                config=self.config,
+                writer=self.writer,
+                app=application,
+                db=db,
+            )
+        except Exception:
+            logging.exception('Error processing MV6020 ODW message')
+            ch.basic_nack(delivery_tag=method.delivery_tag, requeue=True)
+            return
 
         ch.basic_ack(delivery_tag=method.delivery_tag)
 

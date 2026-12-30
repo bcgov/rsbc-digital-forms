@@ -18,6 +18,16 @@ class Config():
     OFFLINE_SUBMISSION_FAIL_QUEUE = os.getenv('OFFLINE_SUBMISSION_FAIL_QUEUE', 'df-offline-submissions-fail')
     OFFLINE_SUBMISSION_MAX_RETRIES = int(os.getenv('OFFLINE_SUBMISSION_MAX_RETRIES', '5'))
 
+    MV6020_ODW_WATCH_QUEUE = os.getenv('MV6020_ODW_WATCH_QUEUE', 'df-mv6020-events')
+    MV6020_ODW_HOLD_QUEUE = os.getenv('MV6020_ODW_HOLD_QUEUE', 'df-mv6020-events-hold')
+    MV6020_ODW_FAIL_QUEUE = os.getenv('MV6020_ODW_FAIL_QUEUE', 'df-mv6020-events-fail')
+    MV6020_ODW_FAIL_QUEUE_PERS = os.getenv(
+        'MV6020_ODW_FAIL_QUEUE_PERS',
+        'df-mv6020-events-fail-persistent',
+    )
+    MV6020_ODW_MAX_RETRIES = int(os.getenv('MV6020_ODW_MAX_RETRIES', '5'))
+    MV6020_ODW_RETRY_DELAY_SECONDS = int(os.getenv('MV6020_ODW_RETRY_DELAY_SECONDS', '60'))
+
     FORMIO_API_URL = os.getenv('FORMIO_API_URL', 'http://localhost:3000').rstrip('/')
     FORMIO_ROOT_EMAIL = os.getenv('FORMIO_ROOT_EMAIL')
     FORMIO_ROOT_PASSWORD = os.getenv('FORMIO_ROOT_PASSWORD')

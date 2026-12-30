@@ -7,6 +7,14 @@ from python.form_handler.actions_load_event import load_event_actions
 from python.form_handler.actions_odw import send_to_odw_actions
 import python.form_handler.rsi_email as rsi_email
 from python.form_handler.actions_vips import send_to_vips_actions
+from python.form_handler.actions_mv6020 import (
+    get_mv6020_data,
+    handle_mv6020_delivery_failure,
+    send_mv6020_to_odw,
+    set_mv6020_submission_event,
+    update_mv6020_status_processing,
+    update_mv6020_status_sent,
+)
 
 
 def process_incoming_form() -> dict:
@@ -63,7 +71,25 @@ def process_incoming_form() -> dict:
         "irp": load_event_actions()
             + send_to_vips_actions()
            + send_to_admin_actions()
+           + send_to_odw_actions()
     }
+
+
+def process_incoming_mv6020() -> list:
+    return [
+        {"try": set_mv6020_submission_event, "fail": [
+        {"try": handle_mv6020_delivery_failure, "fail": []},
+        ]},
+        {"try": get_mv6020_data, "fail": [
+        {"try": handle_mv6020_delivery_failure, "fail": []},
+        ]},
+        {"try": update_mv6020_status_processing, "fail": []},
+        {"try": send_mv6020_to_odw, "fail": [
+        {"try": handle_mv6020_delivery_failure, "fail": []},
+        ]},
+        {"try": update_mv6020_status_sent, "fail": []},
+    ]
+
 
 def process_incoming_offline_submissions() -> dict:
     return [

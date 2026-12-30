@@ -2,7 +2,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from python.common.models import Event, FormsflowOfflineSubmission, Submission, SubmissionFormRef
+from python.common.models import Event, FormsflowOfflineSubmission, Submission, SubmissionFormRef, SubmissionEvent
 from python.task_scheduler import dbfuncs as service
 
 
@@ -83,6 +83,68 @@ class TestQueryPendingEvents:
         record_error.assert_called_once_with(
             app, None, service.query_pending_events, "database unavailable"
         )
+
+
+class TestQueryPendingMv6020Events:
+    def test_returns_original_mv6020_odw_events(self):
+        app = MagicMock()
+        form_ref = MagicMock(submission_id=42, storage_key='bucket/form.pdf', form_type='MV6020')
+        event = MagicMock(submission_event_id=7)
+        event.submission_form_ref = form_ref
+        query = MagicMock()
+        query.join.return_value = query
+        query.filter.return_value = query
+        query.all.return_value = [event]
+        db = MagicMock()
+        db.session.query.return_value = query
+
+        result = service.query_pending_mv6020_events(app, db)
+
+        assert result == (
+            True,
+            None,
+            [{
+                'submission_event_id': 7,
+                'event_id': 42,
+                'submission_id': 42,
+                'Key': 'bucket/form.pdf',
+                'FormType': 'MV6020',
+            }],
+        )
+        db.session.query.assert_called_once_with(SubmissionEvent)
+
+    def test_returns_no_pending_mv6020_events(self):
+        app = MagicMock()
+        db = MagicMock()
+        db.session.query.return_value = make_query([])
+
+        result = service.query_pending_mv6020_events(app, db)
+
+        assert result == (False, 'No pending MV6020 ODW events found', None)
+
+
+class TestUpdateMv6020EventStatus:
+    def test_updates_odw_submission_event_and_commits(self):
+        app = MagicMock()
+        event = MagicMock()
+        db = MagicMock()
+        db.session.query.return_value = make_query([event])
+
+        result = service.update_mv6020_event_status(app, db, 7, 'queued')
+
+        assert result == (True, None)
+        assert event.status == 'queued'
+        db.session.commit.assert_called_once()
+
+    def test_returns_false_for_missing_odw_event(self):
+        app = MagicMock()
+        db = MagicMock()
+        db.session.query.return_value = make_query([])
+
+        result = service.update_mv6020_event_status(app, db, 7, 'queued')
+
+        assert result == (False, 'No MV6020 ODW event found or multiple events found')
+        db.session.commit.assert_not_called()
 
 
 class TestUpdateEventStatus:

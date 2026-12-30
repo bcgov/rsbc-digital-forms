@@ -15,6 +15,10 @@ def send_to_odw(**args):
         return ride_actions.twelve_hours_event(**args)
     elif event_type == '24h':
         return ride_actions.twenty_four_hours_event(**args)
+    elif event_type == 'irp':
+        return ride_actions.irp_event(**args)
+    elif event_type == 'mv6020':
+        return ride_actions.mv6020_event(**args)
     else:
         return True, args
 
