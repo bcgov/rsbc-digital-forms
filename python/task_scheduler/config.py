@@ -7,6 +7,15 @@ class Config():
     EVENT_TYPES                         = os.getenv('EVENT_TYPES', 'vi,24h,12h,irp').split(',')
 
     OFFLINE_SUBMISSION_WATCH_QUEUE = os.getenv('OFFLINE_SUBMISSION_WATCH_QUEUE', 'df-offline-submissions')
+    MV6020_ODW_WATCH_QUEUE = os.getenv('MV6020_ODW_WATCH_QUEUE', 'df-mv6020-events')
+    MV6020_ODW_HOLD_QUEUE = os.getenv('MV6020_ODW_HOLD_QUEUE', 'df-mv6020-events-hold')
+    MV6020_ODW_FAIL_QUEUE = os.getenv('MV6020_ODW_FAIL_QUEUE', 'df-mv6020-events-fail')
+    MV6020_ODW_FAIL_QUEUE_PERS = os.getenv(
+        'MV6020_ODW_FAIL_QUEUE_PERS',
+        'df-mv6020-events-fail-persistent',
+    )
+    MV6020_ODW_MAX_RETRIES = int(os.getenv('MV6020_ODW_MAX_RETRIES', '5'))
+    MV6020_ODW_RETRY_DELAY_SECONDS = int(os.getenv('MV6020_ODW_RETRY_DELAY_SECONDS', '60'))
 
     DB_HOST = os.environ.get('DB_HOST', 'db')
     DB_USER = os.environ.get('DB_USER', 'testuser')

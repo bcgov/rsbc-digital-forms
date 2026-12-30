@@ -214,6 +214,11 @@ def save_event_pdf(**kwargs) -> tuple:
     payload = kwargs.get('payload')
     data = {}
     data = copy.deepcopy(payload)
+    revision = kwargs.get('revision', data.get('revision', ORIGINAL_REVISION))
+    try:
+        revision = int(revision)
+    except (TypeError, ValueError):
+        revision = ORIGINAL_REVISION
     data["print_options"] = {
         "type": "icbc",
         "is_draft": False
@@ -242,10 +247,15 @@ def save_event_pdf(**kwargs) -> tuple:
             storage_key=storage_key,
         )
         form_ref.events = []  # Initialize events as an empty list
-        event = SubmissionEvent(
+        icbc_event = SubmissionEvent(
             destination='ICBC',
         )
-        form_ref.events.append(event)
+        form_ref.events.append(icbc_event)
+        if revision == ORIGINAL_REVISION:
+            odw_event = SubmissionEvent(
+                destination='ODW',
+            )
+            form_ref.events.append(odw_event)
         db.session.add(form_ref)
         db.session.flush()
         logger.info(f"PDF saved for submission {submission_id} with storage key: {storage_key}")

@@ -280,7 +280,7 @@ def test_commit_transaction_failure(monkeypatch):
     mock_session.rollback.assert_called_once()
 
 def test_save_event_pdf_success():
-    kwargs = {'payload': DUMMY_PAYLOAD, 'submission_id': 42}
+    kwargs = {'payload': DUMMY_PAYLOAD, 'submission_id': 42, 'revision': 0}
     with patch('python.prohibition_web_svc.middleware.collision_middleware.db') as mock_db, \
          patch('python.prohibition_web_svc.middleware.collision_middleware.render_with_playwright') as mock_render, \
          patch('python.prohibition_web_svc.middleware.collision_middleware._save_file_to_minio') as mock_save_file_to_minio:
@@ -300,11 +300,27 @@ def test_save_event_pdf_success():
         assert added_form_ref.form_id == 'RZ100001'
         assert added_form_ref.form_version == 'MV6020 V1'
         assert added_form_ref.storage_key == 'test/unique-id_encrypted.pdf'
-        assert len(added_form_ref.events) == 1
-        assert added_form_ref.events[0].destination == 'ICBC'
+        assert len(added_form_ref.events) == 2
+        assert [event.destination for event in added_form_ref.events] == ['ICBC', 'ODW']
         mock_session.flush.assert_called_once()
         mock_session.rollback.assert_not_called()
         mock_session.commit.assert_not_called()
+
+def test_save_event_pdf_change_report_has_no_odw_event():
+    kwargs = {'payload': DUMMY_PAYLOAD, 'submission_id': 42, 'revision': 1}
+    with patch('python.prohibition_web_svc.middleware.collision_middleware.db') as mock_db, \
+         patch('python.prohibition_web_svc.middleware.collision_middleware.render_with_playwright') as mock_render, \
+         patch('python.prohibition_web_svc.middleware.collision_middleware._save_file_to_minio') as mock_save_file_to_minio:
+        mock_render.return_value = (True, b'%PDF-1.4...')
+        mock_db.session = MagicMock()
+        mock_save_file_to_minio.return_value = 'unique-id_encrypted.pdf'
+
+        result, out_kwargs = collision_middleware.save_event_pdf(**kwargs)
+
+        assert result is True
+        assert out_kwargs == kwargs
+        added_form_ref = mock_db.session.add.call_args.args[0]
+        assert [event.destination for event in added_form_ref.events] == ['ICBC']
 
 
 def test_save_event_pdf_render_failed():
