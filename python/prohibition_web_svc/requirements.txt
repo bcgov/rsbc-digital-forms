@@ -41,7 +41,7 @@ python-json-logger==4.2.0
 python-keycloak==7.1.1
 psycopg[binary]>=3,<4
 pytz==2026.5
-PyYAML==6.0.3
+PyYAML==6.0.5
 requests==2.34.2
 responses==0.26.3
 rsa==4.9.1
